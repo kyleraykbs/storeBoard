@@ -107,6 +107,10 @@ tree, the root and the symlinks are declared fresh.
 - **`stream`** stores are read from a holder through a FUSE mount at the
   canonical dir; `attached`/`detached` reports whether a holder is reachable.
   Writes through the mount queue durably and upload when a holder returns.
+  Recently read data is kept in memory, so a viewer reopening the picture a
+  thumbnailer just read is not fetched twice: one budget for every mount
+  (`cache.maxBytes`, default 128 MiB), dropped once nobody has read it for
+  `cache.idle` (default `1m`). `cache.enable = false` keeps nothing.
 - **Changing a store's `sync` is safe.** Local → stream moves the files on
   disk aside (into `<dataDir>/migrating/<id>/`, renames only) before
   mounting, keeps them readable through the mount, and settles each with a
@@ -214,8 +218,14 @@ the unix socket); human output is free to change, JSON shapes are not.
 `storeboard doctor` checks the daemon over and says what is wrong in words:
 free disk, each peer (reachable, clock skew), each store (mount alive, root
 not unmounted, queued writes, holder reachable, conflicts, scans), and stalled
-transfers. It exits non-zero only when a check failed, so it can gate a timer
+transfers, and where the memory goes (live heap, the read cache, journal
+entries). It exits non-zero only when a check failed, so it can gate a timer
 or a deploy; `--json` is the `/v1/doctor` document.
+
+`storeboard debug heap FILE` saves a heap profile of the daemon
+(`/v1/debug/heap`); `go tool pprof -top FILE` shows what holds the memory.
+The NixOS module gives the daemon a soft limit, `memoryLimit` (GOMEMLIMIT,
+default `1GiB`): without one Go lets the heap reach twice what is live.
 
 ## NixOS / home-manager
 

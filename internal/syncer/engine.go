@@ -212,7 +212,10 @@ func (fs *StoreState) setScanning(scanning bool) {
 
 // Engine ties stores, journals and the peer wire together.
 type Engine struct {
-	cfg     *config.Config
+	cfg *config.Config
+	// cache holds recently read blocks for every streamed mount; nil when
+	// the config turns caching off.
+	cache   *streamfs.Cache
 	logger  *slog.Logger
 	dataDir string
 	me      string
@@ -607,7 +610,15 @@ func New(cfg *config.Config, logger *slog.Logger) (*Engine, error) {
 		}
 	}
 
+	// One read cache for every streamed mount: a budget per mount let a
+	// machine streaming four stores hold four times what anyone chose.
+	cacheMax, cacheIdle, err := cfg.CacheSettings()
+	if err != nil {
+		return nil, err
+	}
+
 	e := &Engine{
+		cache:       streamfs.NewCache(cacheMax, cacheIdle),
 		grants:      gatehouse.Agent(gatehouse.Socket()),
 		cfg:         cfg,
 		logger:      logger,
@@ -1400,4 +1411,5 @@ func (e *Engine) Close() {
 			fs.hist.Close()
 		}
 	}
+	e.cache.Close()
 }

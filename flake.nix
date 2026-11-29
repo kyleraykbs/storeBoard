@@ -230,6 +230,10 @@
                           "laptop"
                           "desktop"
                         ];
+                        cache = {
+                          maxBytes = 64 * 1024 * 1024;
+                          idle = "30s";
+                        };
                         stores = {
                           photos = {
                             group = "family";
@@ -270,6 +274,12 @@
                       null
                     else
                       "no daemon unit"
+                  )
+                  (
+                    if cfg.systemd.services.storeboard.environment.GOMEMLIMIT or null == "1GiB" then
+                      null
+                    else
+                      "the daemon has no default memory limit"
                   )
                   (if lib.all (a: a.assertion) cfg.assertions then null else "an assertion failed")
                 ];

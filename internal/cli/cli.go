@@ -70,6 +70,8 @@ Commands:
   status          show the daemon's status document
   doctor          check the daemon over and explain anything wrong:
                   mounts, queues, peers, clocks, disk, stalled transfers
+  debug heap FILE save a heap profile of the daemon to FILE, to read
+                  with go tool pprof: what holds its memory
   version         print version information
   help            show this help
 
@@ -106,6 +108,8 @@ func Run(ctx context.Context, args []string, configPath string, stdout, stderr i
 		return status(ctx, configPath, rest, stdout, stderr)
 	case "doctor":
 		return doctorCmd(ctx, configPath, rest, stdout, stderr)
+	case "debug":
+		return debugCmd(ctx, configPath, rest, stdout, stderr)
 	case "send":
 		return sendCmd(ctx, configPath, rest, stdout, stderr)
 	case "stores":
@@ -316,6 +320,30 @@ func doctorCmd(ctx context.Context, configPath string, args []string, stdout, st
 	if doc.Status == api.CheckFail {
 		return ErrHandled
 	}
+	return nil
+}
+
+// debugCmd is for looking inside the daemon. `debug heap FILE` saves a heap
+// profile: the doctor's memory line says how much, this says what holds it.
+func debugCmd(ctx context.Context, configPath string, args []string, stdout, stderr io.Writer) error {
+	const usageLine = "storeboard: usage: storeboard debug heap FILE"
+	if len(args) != 2 || args[0] != "heap" || strings.HasPrefix(args[1], "-") {
+		fmt.Fprintln(stderr, usageLine)
+		return ErrHandled
+	}
+	out := args[1]
+	cfg, err := config.Load(config.ResolvePath(configPath))
+	if err != nil {
+		return err
+	}
+	body, err := fetch(ctx, cfg.Socket, "/v1/debug/heap", 60*time.Second)
+	if err != nil {
+		return fmt.Errorf("heap profile from storeboardd at %s: %w", cfg.Socket, err)
+	}
+	if err := os.WriteFile(out, body, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "heap profile written to %s (%s)\nlook at it with: go tool pprof -top %s\n", out, humanBytes(int64(len(body))), out)
 	return nil
 }
 

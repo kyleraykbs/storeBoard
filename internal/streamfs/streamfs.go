@@ -914,7 +914,7 @@ type raBlock struct {
 type readahead struct {
 	fetcher Fetcher
 	entry   Entry
-	cache   *blockCache
+	cache   *Cache
 	ctx     context.Context
 	cancel  context.CancelFunc
 
@@ -924,7 +924,7 @@ type readahead struct {
 	ahead  int   // windows to fetch beyond the current read
 }
 
-func newReadahead(f Fetcher, entry Entry, cache *blockCache) *readahead {
+func newReadahead(f Fetcher, entry Entry, cache *Cache) *readahead {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &readahead{fetcher: f, entry: entry, cache: cache, ctx: ctx, cancel: cancel, blocks: map[int64]*raBlock{}}
 }
@@ -1108,22 +1108,15 @@ type Options struct {
 	UID     uint32
 	GID     uint32
 	Space   func() (total, free uint64)
-	// CacheBytes bounds the in-memory block cache shared by every open
-	// file (0: the default; negative: none).
-	CacheBytes int64
+	// Cache keeps recently read blocks; it may be shared by several mounts,
+	// and the caller closes it. Nil caches nothing.
+	Cache *Cache
 }
 
 // maxPendingInvalidations bounds the kernel invalidations waiting to be sent.
 // Past it, changes are left to expire on their own: entries are cached for a
 // second and attributes not at all, so an invalidation only speeds things up.
 const maxPendingInvalidations = 8192
-
-func cacheBytes(n int64) int64 {
-	if n == 0 {
-		return defaultCacheBytes
-	}
-	return n
-}
 
 // FS is one mounted streamed store.
 type FS struct {
@@ -1133,7 +1126,7 @@ type FS struct {
 	uid        uint32
 	gid        uint32
 	space      func() (total, free uint64)
-	cache      *blockCache
+	cache      *Cache
 	server     *fuse.Server
 	mountpoint string
 
@@ -1159,7 +1152,7 @@ func Mount(mountpoint string, tree *Tree, opts Options) (*FS, error) {
 		uid:        opts.UID,
 		gid:        opts.GID,
 		space:      opts.Space,
-		cache:      newBlockCache(cacheBytes(opts.CacheBytes)),
+		cache:      opts.Cache,
 		mountpoint: mountpoint,
 		dirs:       map[string]*fs.Inode{},
 		inval:      map[string]struct{}{},

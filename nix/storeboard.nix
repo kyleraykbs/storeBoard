@@ -115,6 +115,19 @@ in
       description = "Extra environment variables for the service.";
     };
 
+    memoryLimit = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "1GiB";
+      example = "512MiB";
+      description = ''
+        Soft memory limit for the daemon (GOMEMLIMIT). Without one, Go lets
+        the heap grow to twice what is live before it collects, and hands the
+        rest back slowly. It is soft: past it the daemon collects harder
+        rather than failing. `storeboard doctor` shows the live heap; keep
+        this comfortably above it. Null leaves Go's default.
+      '';
+    };
+
     hardening = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -144,6 +157,7 @@ in
       permissions
       backup
       trash
+      cache
       ;
   };
 
@@ -192,7 +206,7 @@ in
       description = "Storeboard sync daemon";
       wantedBy = [ "multi-user.target" ];
 
-      environment = cfg.environment;
+      environment = lib.optionalAttrs (cfg.memoryLimit != null) { GOMEMLIMIT = cfg.memoryLimit; } // cfg.environment;
 
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/storeboardd --config ${configFile}";

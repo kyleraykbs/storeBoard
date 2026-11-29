@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -255,6 +256,59 @@ func TestSpaceOverUnixSocket(t *testing.T) {
 	if !found {
 		t.Fatalf("space report omits the content store: %+v", space)
 	}
+}
+
+// The heap profile is a gzipped pprof protobuf, and the doctor names where
+// the memory goes.
+func TestHeapProfileAndMemoryCheck(t *testing.T) {
+	cfg := testConfig(t)
+	srv, err := New(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go srv.Run(ctx)
+
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", cfg.Socket)
+	}}}
+	waitServer(t, client)
+	resp, err := client.Get("http://storeboard/v1/debug/heap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET heap = %s: %s", resp.Status, body)
+	}
+	if len(body) < 2 || body[0] != 0x1f || body[1] != 0x8b {
+		t.Fatalf("heap profile is not gzipped pprof (%d bytes)", len(body))
+	}
+
+	resp, err = client.Get("http://storeboard/v1/doctor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var doc api.Doctor
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range doc.Checks {
+		if c.Name == "memory" {
+			if !strings.Contains(c.Detail, "live after the last collection") || !strings.Contains(c.Detail, "read cache") {
+				t.Fatalf("memory check detail: %q", c.Detail)
+			}
+			return
+		}
+	}
+	t.Fatalf("doctor has no memory check: %+v", doc.Checks)
 }
 
 func waitServer(t *testing.T, client *http.Client) {

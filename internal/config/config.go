@@ -251,6 +251,56 @@ func (c *Config) TrashKeep() (time.Duration, error) {
 	return DefaultKeep, nil
 }
 
+// Cache, per machine, is the memory streamed stores keep recently read file
+// data in: one budget shared by every mount, emptied of whatever nobody has
+// read for a while.
+type Cache struct {
+	// Enable false keeps nothing: every read is fetched from a holder,
+	// including a viewer reopening the file it just read. Unset is on.
+	Enable *bool `json:"enable,omitempty"`
+	// MaxBytes bounds the cache across every mount. Unset is 128 MiB.
+	MaxBytes int64 `json:"maxBytes,omitempty"`
+	// Idle is how long a block nobody reads stays, as a Go duration ("30s",
+	// "2m"). Unset is one minute.
+	Idle string `json:"idle,omitempty"`
+}
+
+// The cache when none is declared.
+const (
+	DefaultCacheBytes = 128 << 20
+	DefaultCacheIdle  = time.Minute
+)
+
+// CacheSettings is the streamed mounts' cache: its size in bytes (zero when
+// caching is off) and how long an unread block stays.
+func (c *Config) CacheSettings() (maxBytes int64, idle time.Duration, err error) {
+	maxBytes, idle = DefaultCacheBytes, DefaultCacheIdle
+	cc := c.Cache
+	if cc == nil {
+		return maxBytes, idle, nil
+	}
+	if cc.MaxBytes < 0 {
+		return 0, 0, fmt.Errorf("cache maxBytes %d: must not be negative (enable = false turns the cache off)", cc.MaxBytes)
+	}
+	if cc.MaxBytes > 0 {
+		maxBytes = cc.MaxBytes
+	}
+	if cc.Idle != "" {
+		d, perr := time.ParseDuration(cc.Idle)
+		if perr != nil {
+			return 0, 0, fmt.Errorf("cache idle %q: %w", cc.Idle, perr)
+		}
+		if d <= 0 {
+			return 0, 0, fmt.Errorf("cache idle %q: must be longer than zero", cc.Idle)
+		}
+		idle = d
+	}
+	if cc.Enable != nil && !*cc.Enable {
+		maxBytes = 0
+	}
+	return maxBytes, idle, nil
+}
+
 // StreamPolicy is how a `remote` store behaves when no holder answers.
 type StreamPolicy string
 
@@ -330,6 +380,10 @@ type Config struct {
 	// Trash, per machine, sets how long the trash keeps what deletes and
 	// overwrites left behind.
 	Trash *Trash `json:"trash,omitempty"`
+
+	// Cache, per machine, bounds the memory streamed mounts keep recently
+	// read file data in (see Cache).
+	Cache *Cache `json:"cache,omitempty"`
 
 	// Permissions overrides, per store on THIS machine, the ownership and
 	// mode the daemon gives the store's entries.
@@ -799,6 +853,9 @@ func (c *Config) Validate() error {
 	}
 
 	if _, err := c.TrashKeep(); err != nil {
+		return err
+	}
+	if _, _, err := c.CacheSettings(); err != nil {
 		return err
 	}
 

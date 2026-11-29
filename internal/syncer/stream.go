@@ -605,6 +605,7 @@ func (e *Engine) mountStream(fs *StoreState) {
 		UID:     uint32(max(fs.perm.uid, 0)),
 		GID:     uint32(max(fs.perm.gid, 0)),
 		Space:   func() (uint64, uint64) { return e.streamSpace(fs) },
+		Cache:   e.cache,
 	})
 	if err != nil {
 		e.logger.Error("mount streamed store; serving the journal only",

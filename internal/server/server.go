@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"syscall"
@@ -210,6 +213,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/v1/status", s.handleStatus)
 	mux.HandleFunc("/v1/space", s.handleSpace)
 	mux.HandleFunc("/v1/doctor", s.handleDoctor)
+	mux.HandleFunc("/v1/debug/heap", s.handleHeap)
 	mux.HandleFunc("/v1/cleanup", s.handleCleanup)
 	mux.HandleFunc("/v1/stores", s.handleRequestStore)
 	mux.HandleFunc("/v1/stores/", s.handleStore)
@@ -271,6 +275,27 @@ func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.engine.Doctor(s.transport.Snapshot()))
+}
+
+// handleHeap writes a heap profile for `go tool pprof`: what holds the
+// daemon's memory, by the code that allocated it. It carries allocation
+// sites and sizes, never file contents or paths, so anyone who may read the
+// doctor report may take one. A collection runs first, so the profile shows
+// what is live now rather than as of the last cycle.
+func (s *Server) handleHeap(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	runtime.GC()
+	var buf bytes.Buffer
+	if err := pprof.Lookup("heap").WriteTo(&buf, 0); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = w.Write(buf.Bytes())
 }
 
 // handleCleanup: GET reports what there is to clean up (anyone may look,

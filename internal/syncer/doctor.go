@@ -28,6 +28,7 @@ func (e *Engine) Doctor(conns []api.Connection) api.Doctor {
 		e.doctorStore(fs, add)
 	}
 	e.doctorTransfers(add)
+	e.doctorMemory(add)
 
 	out := api.Doctor{APIVersion: api.Version, Status: api.CheckOK, Checks: checks}
 	for _, c := range checks {

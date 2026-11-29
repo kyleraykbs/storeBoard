@@ -282,6 +282,41 @@ rec {
     description = "Trash retention for this machine's stores.";
   };
 
+  cache = lib.mkOption {
+    type = lib.types.nullOr (
+      lib.types.submodule {
+        options = {
+          enable = lib.mkOption {
+            type = lib.types.bool;
+            default = true;
+            description = ''
+              Keep recently read file data from streamed stores in memory.
+              Off, every read is fetched from a holder - including a viewer
+              reopening the picture a thumbnailer just read.
+            '';
+          };
+          maxBytes = lib.mkOption {
+            type = lib.types.nullOr lib.types.ints.positive;
+            default = null;
+            example = 64 * 1024 * 1024;
+            description = "Bound on the cache across every streamed mount. Null means 128 MiB.";
+          };
+          idle = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+            example = "30s";
+            description = "How long data nobody reads stays cached, as a Go duration. Null means one minute.";
+          };
+        };
+      }
+    );
+    default = null;
+    description = ''
+      The memory streamed stores keep recently read file data in: one budget
+      shared by every mount, emptied of whatever nobody has read for `idle`.
+    '';
+  };
+
   # One Permissions block, shared by the group default, the store
   # declaration and the per-machine override, so they cannot drift apart.
   permSubmodule = lib.types.submodule {
@@ -390,6 +425,12 @@ rec {
     }
     // lib.optionalAttrs (cfg ? trash && cfg.trash != null && cfg.trash.keep != null) {
       trash = { keep = cfg.trash.keep; };
+    }
+    // lib.optionalAttrs (cfg ? cache && cfg.cache != null) {
+      cache =
+        { enable = cfg.cache.enable; }
+        // lib.optionalAttrs (cfg.cache.maxBytes != null) { maxBytes = cfg.cache.maxBytes; }
+        // lib.optionalAttrs (cfg.cache.idle != null) { idle = cfg.cache.idle; };
     };
   checkedConfig =
     package: cfg: name:

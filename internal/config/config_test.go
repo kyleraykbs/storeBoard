@@ -554,6 +554,42 @@ func TestBackupConfig(t *testing.T) {
 	}
 }
 
+func TestCacheConfig(t *testing.T) {
+	base := `{
+  "configVersion": 2,
+  "root": "/home/kyle/Storeboard",
+  "peer": "laptop",
+  "dataDir": "/var/lib/storeboard",
+  "socket": "/run/storeboard.sock",
+  "groups": {"family": {"peers": ["laptop"]}},
+  "stores": {"docs": {"group": "family"}},
+  %s
+}`
+	load := func(block string) (int64, time.Duration, error) {
+		t.Helper()
+		cfg, err := Load(writeConfig(t, fmt.Sprintf(base, block)))
+		if err != nil {
+			return 0, 0, err
+		}
+		return cfg.CacheSettings()
+	}
+
+	if n, idle, err := load(`"permissions": {}`); err != nil || n != DefaultCacheBytes || idle != DefaultCacheIdle {
+		t.Fatalf("no block = %d/%v/%v, want the defaults", n, idle, err)
+	}
+	if n, idle, err := load(`"cache": {"maxBytes": 1048576, "idle": "30s"}`); err != nil || n != 1<<20 || idle != 30*time.Second {
+		t.Fatalf("declared = %d/%v/%v, want 1 MiB for 30s", n, idle, err)
+	}
+	if n, _, err := load(`"cache": {"enable": false}`); err != nil || n != 0 {
+		t.Fatalf("enable false = %d/%v, want no cache", n, err)
+	}
+	for _, bad := range []string{`"cache": {"idle": "soon"}`, `"cache": {"idle": "0s"}`, `"cache": {"maxBytes": -1}`} {
+		if _, _, err := load(bad); err == nil || !strings.Contains(err.Error(), "cache") {
+			t.Fatalf("%s: err = %v, want a cache error", bad, err)
+		}
+	}
+}
+
 // The daemon's state must never be content: a dataDir inside a store would be
 // scanned and synced as that store, and the root is where stores live. The
 // default, <root>/.storeboard, is the one place under the root that is allowed.
