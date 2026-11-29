@@ -143,7 +143,7 @@ tree, the root and the symlinks are declared fresh.
   resolved values show up in `status` (`sync[].permissions`).
 - On Linux (not Android, which keeps polling) a local store's tree is watched (inotify, one watch per directory,
   ignored directories left out): a change is scanned within a second or two,
-  and the full rescan becomes a safety net every 5 min
+  and the full rescan becomes a safety net every minute
   (`STOREBOARD_RESCAN_INTERVAL`) for what a watcher cannot see - writes
   through a shared mapping, network and FUSE filesystems. A store that cannot
   be watched (the `fs.inotify.max_user_watches` limit, a root that is not

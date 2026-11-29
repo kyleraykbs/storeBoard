@@ -44,7 +44,7 @@ var scanInterval = 15 * time.Second
 // watched change is scanned within a second or two; a store that cannot be
 // watched keeps the scanInterval poll. STOREBOARD_RESCAN_INTERVAL overrides
 // it; STOREBOARD_WATCH=0 turns watching off.
-var watchedScanInterval = 5 * time.Minute
+var watchedScanInterval = time.Minute
 
 // watchRetry is how long a store that could not be watched (the watch limit,
 // an unmounted root) polls before trying to watch again.

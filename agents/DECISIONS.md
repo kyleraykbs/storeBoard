@@ -593,3 +593,9 @@
 - **Reversible:** `STOREBOARD_WATCH=0`, or `STOREBOARD_RESCAN_INTERVAL=15s` to keep
   polling as often as before while still reacting instantly.
 
+
+## 2026-11-29 — Watched stores rescan every minute
+
+- **Decision (author's call):** a watched store's safety-net rescan runs every minute
+  (`watchedScanInterval`), not every 5 min. Unwatched stores keep the 15 s poll.
+  Supersedes the interval in "Watched stores: inotify tells the scanner when to look".
