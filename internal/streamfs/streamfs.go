@@ -73,6 +73,13 @@ func stableIno(p string, dir bool) uint64 {
 }
 
 func cleanPath(p string) string {
+	// The common case is a journal path that is already clean: return it
+	// as is, sharing the journal's string. path.Clean allocates nothing when
+	// its input is clean, while "/"+p always did - a second copy of every
+	// path a streamed store's tree holds.
+	if p != "" && p[0] != '/' && p != ".." && !strings.HasPrefix(p, "../") && path.Clean(p) == p && p != "." {
+		return p
+	}
 	clean := strings.TrimPrefix(path.Clean("/"+p), "/")
 	if clean == "." {
 		return ""

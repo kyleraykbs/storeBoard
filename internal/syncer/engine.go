@@ -701,6 +701,17 @@ func New(cfg *config.Config, logger *slog.Logger) (*Engine, error) {
 				if err != nil {
 					return nil, err
 				}
+				if ign != nil {
+					// Any version of an ignored path counts, a file or a
+					// directory: the broader test (see handleRename).
+					dropped, herr := hist.Skip(func(p string) bool { return ign.Path(p, true) })
+					if herr != nil {
+						return nil, fmt.Errorf("store %q: dropping ignored history: %w", v.ID, herr)
+					}
+					if dropped > 0 {
+						logger.Info("dropped the history of ignored paths; the collector frees their blobs", "store", v.ID, "versions", dropped)
+					}
+				}
 			} else {
 				// A remote store is a mirror, not a holder: its versions
 				// belong to the machine that holds the content, so backup is

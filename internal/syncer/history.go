@@ -45,6 +45,37 @@ type History struct {
 	// whether a failed write left a partial line (see FileDB).
 	off  int64
 	torn bool
+	// skip names paths outside the store (its ignore list): they keep no
+	// history, and Record drops them.
+	skip func(path string) bool
+}
+
+// Skip stops keeping history for every path skip accepts and drops what is
+// already kept for them, returning how many versions went. Their blobs are
+// then unreferenced, so the collector reclaims the disk they held. Build
+// output churns on every build, and its versions were most of a large
+// store's history - in memory as well as on disk.
+func (h *History) Skip(skip func(path string) bool) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.skip = skip
+	if skip == nil || h.closed {
+		return 0, nil
+	}
+	n := 0
+	kept := map[string][]Version{}
+	for p, vs := range h.byPath {
+		if skip(p) {
+			n += len(vs)
+		} else {
+			kept[p] = vs
+		}
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	h.byPath = kept // fresh: a map keeps the room of deleted keys
+	return n, h.rewriteLocked()
 }
 
 // OpenHistory replays the log at path (absent: a fresh history) and rewrites
@@ -106,7 +137,7 @@ const DefaultKeep = 365 * 24 * time.Hour
 func (h *History) Record(path string, v Version) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed {
+	if h.closed || (h.skip != nil && h.skip(path)) {
 		return
 	}
 	if last := h.byPath[path]; len(last) > 0 {

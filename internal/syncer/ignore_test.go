@@ -1,14 +1,18 @@
 package syncer
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"codeberg.org/kyleraykbs/storeboard/internal/config"
 )
+
+func unsafeData(s string) *byte { return unsafe.StringData(s) }
 
 func ignoreNode(t *testing.T, patterns []string) *node {
 	t.Helper()
@@ -125,5 +129,56 @@ func TestIgnoreConfigValidation(t *testing.T) {
 	cfg.StoreTree = map[string]config.Store{"docs": {Group: "g", Ignore: []string{"**/target"}}}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("an unsupported pattern passed validation")
+	}
+}
+
+// Ignoring a path drops its history and keeps no new versions of it.
+func TestIgnoreDropsHistory(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "h.ndjson")
+	h, err := OpenHistory(p, time.Hour*24*365)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixNano()
+	h.Record("src/main.rs", Version{Time: now, Blob: strings.Repeat("a", 64), Size: 1})
+	h.Record("target/debug/main.o", Version{Time: now, Blob: strings.Repeat("b", 64), Size: 1})
+	n, err := h.Skip(func(p string) bool { return strings.HasPrefix(p, "target/") })
+	if err != nil || n != 1 {
+		t.Fatalf("Skip = %d, %v; want 1 version dropped", n, err)
+	}
+	h.Record("target/debug/new.o", Version{Time: now, Blob: strings.Repeat("c", 64), Size: 1})
+	if len(h.Versions("target/debug/main.o")) != 0 || len(h.Versions("target/debug/new.o")) != 0 {
+		t.Fatal("history kept versions of an ignored path")
+	}
+	h.Close()
+	h2, err := OpenHistory(p, time.Hour*24*365)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h2.Close()
+	if len(h2.Versions("target/debug/main.o")) != 0 {
+		t.Fatal("dropped history came back after a restart")
+	}
+	if len(h2.Versions("src/main.rs")) != 1 {
+		t.Fatal("kept history was lost")
+	}
+}
+
+// Version vectors share peer-name strings, but a flood of names off the
+// wire cannot grow the table without bound.
+func TestPeerNamesBounded(t *testing.T) {
+	a := peerName(string([]byte("psilocybe")))
+	b := peerName(string([]byte("psilocybe")))
+	if unsafeData(a) != unsafeData(b) {
+		t.Fatal("peer name not shared")
+	}
+	for i := range maxPeerNames + 100 {
+		peerName(fmt.Sprintf("flood-%d", i))
+	}
+	peerNames.Lock()
+	n := len(peerNames.m)
+	peerNames.Unlock()
+	if n > maxPeerNames {
+		t.Fatalf("peer-name table grew to %d", n)
 	}
 }

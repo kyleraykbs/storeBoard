@@ -51,10 +51,34 @@ func (e *Entry) clone() *Entry {
 	if e.VV != nil {
 		out.VV = make(map[string]uint64, len(e.VV))
 		for k, v := range e.VV {
-			out.VV[k] = v
+			out.VV[peerName(k)] = v
 		}
 	}
 	return &out
+}
+
+// peerNames interns the peer names version vectors are keyed by. A mesh has
+// a handful of peers, but every decoded entry carried its own copy of each
+// name; across a few hundred thousand entries that was megabytes of
+// identical strings. The table is bounded, because the names come off the
+// wire: past the bound a name is simply not shared.
+var peerNames = struct {
+	sync.Mutex
+	m map[string]string
+}{m: map[string]string{}}
+
+const maxPeerNames = 1024
+
+func peerName(k string) string {
+	peerNames.Lock()
+	defer peerNames.Unlock()
+	if v, ok := peerNames.m[k]; ok {
+		return v
+	}
+	if len(peerNames.m) < maxPeerNames {
+		peerNames.m[k] = k
+	}
+	return k
 }
 
 type record struct {
@@ -102,16 +126,19 @@ func (d *FileDB) Skip(skip func(path string, dir bool) bool) (int, error) {
 	if skip == nil || d.closed {
 		return 0, nil
 	}
-	n := 0
+	kept := map[string]*Entry{}
 	for p, ent := range d.entries {
-		if skip(p, ent.Dir) {
-			delete(d.entries, p)
-			n++
+		if !skip(p, ent.Dir) {
+			kept[p] = ent
 		}
 	}
+	n := len(d.entries) - len(kept)
 	if n == 0 {
 		return 0, nil
 	}
+	// A fresh map, not deletes: a Go map never gives back the room its
+	// deleted keys took, and these were most of a large store's journal.
+	d.entries = kept
 	d.gen++
 	return n, d.checkpointLocked()
 }
@@ -166,7 +193,9 @@ func OpenFileDB(path, me string) (*FileDB, error) {
 					// age is unknown, so it counts from now.
 					r.Entry.DeletedAt = now
 				}
-				d.entries[r.Entry.Path] = r.Entry
+				// clone re-keys the version vector with the shared peer
+				// names; the decoded copies are left for the collector.
+				d.entries[r.Entry.Path] = r.Entry.clone()
 			}
 		}
 		f.Close()

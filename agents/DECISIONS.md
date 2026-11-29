@@ -548,3 +548,25 @@
 - **Reversible:** yes - drop `cpu`/`ignore` from the config; journals rebuild ignored
   entries on the next scan.
 
+
+## 2026-11-29 — Memory: ignored paths keep no history; shared peer names; no tree path copies
+
+- **Measured** (a heap profile of psilocybe's real journals and history): 381 MiB live -
+  Projects history 156 MiB (505k versions, 74 % of them under paths the store now
+  ignores), BulkProjects journal 122 MiB (208k entries, 171k of them build output),
+  its stream tree 42 MiB, Projects journal 53 MiB. Journals cost ~550 B per entry.
+- **Decision:**
+  - `History.Skip`: an ignored path keeps no history - existing versions are dropped
+    (the collector then frees their blobs) and `Record` refuses new ones.
+  - `FileDB.Skip` / `History.Skip` rebuild their maps rather than deleting keys: a Go
+    map never returns the room of deleted keys.
+  - Version-vector keys are interned (`peerName`, bounded at 1024 names because they
+    come off the wire), on replay and on every clone.
+  - `streamfs.cleanPath` returns an already-clean path as is instead of building
+    `"/"+p`, so the tree shares the journal's strings.
+- **Result** on the same data with the ignore list applied to Projects and BulkProjects:
+  117 MiB (from 381). Without any ignore list: 358 MiB.
+- **Not done:** a compact version-vector type (a map costs ~200 B per entry, but the
+  type is the wire format and every merge); tombstone expiry (all of today's were
+  under a week old).
+- **Reversible:** yes.
