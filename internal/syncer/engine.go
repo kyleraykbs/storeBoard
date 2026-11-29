@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -26,6 +27,7 @@ import (
 	"codeberg.org/kyleraykbs/storeboard/internal/store"
 	"codeberg.org/kyleraykbs/storeboard/internal/streamfs"
 	"codeberg.org/kyleraykbs/storeboard/internal/transport"
+	"codeberg.org/kyleraykbs/storeboard/internal/watch"
 	"codeberg.org/kyleraykbs/storeboard/pkg/api"
 )
 
@@ -34,6 +36,18 @@ import (
 // whose size or mtime moved). STOREBOARD_SCAN_INTERVAL overrides it, which
 // is how the smoke test drives the engine fast; tests set it directly.
 var scanInterval = 15 * time.Second
+
+// watchedScanInterval is the full rescan of a store whose tree is watched
+// (internal/watch): a safety net for whatever a watcher cannot see - a write
+// through a shared mapping, a change on a network or FUSE filesystem. A
+// watched change is scanned within a second or two; a store that cannot be
+// watched keeps the scanInterval poll. STOREBOARD_RESCAN_INTERVAL overrides
+// it; STOREBOARD_WATCH=0 turns watching off.
+var watchedScanInterval = 5 * time.Minute
+
+// watchRetry is how long a store that could not be watched (the watch limit,
+// an unmounted root) polls before trying to watch again.
+var watchRetry = 10 * time.Minute
 
 // linkInterval is how often canonical dirs and declared symlinks are
 // reconciled after startup. A deleted link or canonical dir comes back on the
@@ -49,6 +63,11 @@ func init() {
 	if v := os.Getenv("STOREBOARD_SCAN_INTERVAL"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			scanInterval = d
+		}
+	}
+	if v := os.Getenv("STOREBOARD_RESCAN_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			watchedScanInterval = d
 		}
 	}
 	if v := os.Getenv("STOREBOARD_LINK_INTERVAL"); v != "" {
@@ -273,6 +292,10 @@ type Engine struct {
 	// variables are knobs for tests, and reading them from running loops
 	// raced every test that turned one.
 	scanEvery, linkEvery, indexEvery, pruneEvery time.Duration
+	// rescanEvery is the full rescan of a watched store; watching is false
+	// when STOREBOARD_WATCH=0 (see watchedScanInterval).
+	rescanEvery time.Duration
+	watching    bool
 
 	blobFrames [blobShards]*blobQueue
 	// Blob flow control (credit.go): what this side may still send per
@@ -648,6 +671,8 @@ func New(cfg *config.Config, logger *slog.Logger) (*Engine, error) {
 		fullSent:    map[string]fullIndexMark{},
 		closed:      make(chan struct{}),
 		scanEvery:   scanInterval,
+		rescanEvery: watchedScanInterval,
+		watching:    os.Getenv("STOREBOARD_WATCH") != "0",
 		linkEvery:   linkInterval,
 		indexEvery:  indexInterval,
 		pruneEvery:  pruneInterval,
@@ -999,6 +1024,28 @@ func (e *Engine) prepareRoot(fs *StoreState) {
 }
 
 func (e *Engine) scanLoop(ctx context.Context, fs *StoreState, phase time.Duration) {
+	// The watch starts before the first scan, so nothing changed between the
+	// two goes unseen.
+	w := e.watchStore(fs)
+	lastTry := time.Now()
+	defer func() {
+		if w != nil {
+			w.Close()
+		}
+	}()
+	// watchC is nil without a watcher, and a nil channel never fires.
+	watchC := func() <-chan struct{} {
+		if w == nil {
+			return nil
+		}
+		return w.C()
+	}
+	every := func() time.Duration {
+		if w != nil {
+			return e.rescanEvery
+		}
+		return e.scanEvery
+	}
 	e.scanOnce(fs)
 	// A pre-existing journal may contain files before the first scan. Send its
 	// complete post-scan index once; fresh stores use ordinary scan deltas and
@@ -1020,23 +1067,68 @@ func (e *Engine) scanLoop(ctx context.Context, fs *StoreState, phase time.Durati
 				return
 			case <-fs.scanSoon:
 				e.scanOnce(fs)
+			case <-watchC():
+				e.scanOnce(fs)
 			case <-wait.C:
 				break waiting
 			}
 		}
 	}
-	t := time.NewTicker(e.scanEvery)
+	t := time.NewTicker(every())
 	defer t.Stop()
+	// After every pass: a watcher that stopped seeing changes hands the store
+	// back to the poll, and a store that has been polling a while tries to
+	// be watched again.
+	check := func() {
+		switch {
+		case w != nil && !w.Healthy():
+			e.logger.Warn("store no longer watched; polling it", "store", fs.name, "every", e.scanEvery, "error", w.Err())
+			w.Close()
+			w, lastTry = nil, time.Now()
+			t.Reset(every())
+		case w == nil && time.Since(lastTry) >= watchRetry:
+			lastTry = time.Now()
+			if w = e.watchStore(fs); w != nil {
+				t.Reset(every())
+				e.scanOnce(fs) // whatever changed before the watch began
+			}
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 			e.scanOnce(fs)
+		case <-watchC():
+			e.scanOnce(fs)
 		case <-fs.scanSoon:
 			e.scanOnce(fs)
 		}
+		check()
 	}
+}
+
+// watchStore starts watching a store's tree, or returns nil when it cannot
+// be watched: a streamed store (its tree is our own mount), watching turned
+// off, a platform without a watcher, or a failure setting up (logged once
+// per attempt; the store polls instead).
+func (e *Engine) watchStore(fs *StoreState) *watch.Watcher {
+	if fs.stream || !e.watching {
+		return nil
+	}
+	w, err := watch.New(fs.root, watch.Options{
+		SkipDir:  func(rel string) bool { return fs.ignore.Leaf(rel, true) },
+		SkipName: func(name string) bool { return strings.HasPrefix(name, tmpPrefix) },
+	})
+	if err != nil {
+		if !errors.Is(err, watch.ErrUnsupported) {
+			e.logger.Warn("cannot watch the store; polling it", "store", fs.name, "every", e.scanEvery, "error", err)
+		}
+		return nil
+	}
+	e.logger.Info("watching the store for changes", "store", fs.name, "directories", w.Watches(), "rescan", e.rescanEvery)
+	return w
 }
 
 // ScanSoon asks for a scan of a store now instead of at the next poll. The

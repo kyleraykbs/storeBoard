@@ -570,3 +570,26 @@
   type is the wire format and every merge); tombstone expiry (all of today's were
   under a week old).
 - **Reversible:** yes.
+
+## 2026-11-29 — Watched stores: inotify tells the scanner when to look
+
+- **Decision (author's call: do it):** `internal/watch` watches every directory of a
+  local store with inotify (ignored directories and the daemon's scratch names left
+  out) and fires, debounced (1 s quiet, at most 5 s under churn), "scan now". The
+  scanner's full pass stays the one place that decides what changed, so the
+  mass-delete, mid-write and unreadable-subtree rules are untouched.
+- **Interval:** while a store is watched its full rescan is a 5 min safety net; a
+  store that cannot be watched keeps the 15 s poll (the author asked for the poll
+  frequency to stay) and retries watching every 10 min. Changes are now picked up in
+  a second or two instead of up to 15 s.
+- **Failure:** a watch-limit hit, a read error or the root itself going away makes the
+  watcher unhealthy; the store falls back to polling. A queue overflow keeps the
+  watcher and only asks for one scan.
+- **Loops avoided:** events about a watched directory itself are ignored (the scan
+  re-applies the root's permissions on every pass, which would otherwise trigger the
+  next scan forever).
+- **Known cost:** files the daemon itself writes (materialising a peer's change) cause
+  one extra scan per burst - at most one every ~5 s during a large incoming sync.
+- **Reversible:** `STOREBOARD_WATCH=0`, or `STOREBOARD_RESCAN_INTERVAL=15s` to keep
+  polling as often as before while still reacting instantly.
+

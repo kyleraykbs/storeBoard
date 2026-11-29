@@ -141,10 +141,17 @@ tree, the root and the symlinks are declared fresh.
   non-empty directories, ordinary files and mountpoints remain protected and
   report `busy`.
   resolved values show up in `status` (`sync[].permissions`).
-- Scans run every 15 s; `STOREBOARD_SCAN_INTERVAL` (a duration, e.g.
-  `200ms`) overrides that for tests and tight loops. Stores take turns: each
-  store's poll is offset by an even share of the interval, so their walks
-  never land in the same instant.
+- On Linux a local store's tree is watched (inotify, one watch per directory,
+  ignored directories left out): a change is scanned within a second or two,
+  and the full rescan becomes a safety net every 5 min
+  (`STOREBOARD_RESCAN_INTERVAL`) for what a watcher cannot see - writes
+  through a shared mapping, network and FUSE filesystems. A store that cannot
+  be watched (the `fs.inotify.max_user_watches` limit, a root that is not
+  mounted, another platform) is polled every 15 s instead and tries to be
+  watched again every 10 min; `STOREBOARD_WATCH=0` turns watching off.
+  `STOREBOARD_SCAN_INTERVAL` (a duration, e.g. `200ms`) sets the poll for
+  tests and tight loops. Stores take turns: each store's poll is offset by an
+  even share of the interval, so their walks never land in the same instant.
 
 ### Takeover
 

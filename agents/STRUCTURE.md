@@ -31,6 +31,9 @@ Go module `codeberg.org/kyleraykbs/storeboard`.
 - `internal/ignore` — a store's ignore list: a gitignore subset compiled
   to a matcher (`Leaf` for the scanner, which prunes ignored directories,
   `Path` for journal and wire paths).
+- `internal/watch` — inotify per store root (Linux; elsewhere `New` returns
+  `ErrUnsupported`): only says "scan now", debounced (1 s quiet, 5 s max);
+  `Healthy` turns false when it can no longer see every change.
 - `internal/calm` — keeps the daemon in the background: GOMAXPROCS bound and
   per-thread niceness (Linux niceness is per thread). Daemon only.
 - `internal/transport` — the peer wire: listener, dial loops, hello
