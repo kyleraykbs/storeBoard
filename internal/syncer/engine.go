@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1114,7 +1115,11 @@ func (e *Engine) scanLoop(ctx context.Context, fs *StoreState, phase time.Durati
 // off, a platform without a watcher, or a failure setting up (logged once
 // per attempt; the store polls instead).
 func (e *Engine) watchStore(fs *StoreState) *watch.Watcher {
-	if fs.stream || !e.watching {
+	// Android is Linux to the build, but its shared storage sits behind a
+	// FUSE layer whose change events are not to be relied on, and a watcher
+	// that misses changes silently would leave the phone on the slow
+	// safety net instead of the poll. It keeps polling.
+	if fs.stream || !e.watching || runtime.GOOS == "android" {
 		return nil
 	}
 	w, err := watch.New(fs.root, watch.Options{
