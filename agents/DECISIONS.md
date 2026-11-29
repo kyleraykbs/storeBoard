@@ -514,3 +514,37 @@
 - **Why Rust:** gtk4-rs and libadwaita-rs are the most mature GTK 4 bindings; the daemon
   stays Go and the window only speaks its socket (HTTP/1.1 over the unix socket).
 - **Tested:** `checks.vm-gui` runs it under cage on a real daemon and screenshots every page.
+
+## 2026-11-28 — A calmer daemon: bounded CPU, no journal copies per pass, per-store ignore
+
+- **Trigger:** on psilocybe (16 threads) storeboardd took ~8 cores for ~4 s every 15 s,
+  stalling a game. Projects alone is 297k files (~170k of them Rust `target/`), 697k
+  journal entries, a 737 MiB live heap against `GOMEMLIMIT=1GiB`. Each pass cloned the
+  whole journal (`db.All()` twice in `scan`, a `Get` clone per file) and the digest round
+  did it again every 30 s per peer; the heap then sat at the limit and Go's collector ran
+  at its 50 % CPU cap.
+- **Decision (author's call: fix it in the application, not only the NixOS unit):**
+  - `cpu` per machine: `threads` (GOMAXPROCS, default 2) and `nice` (default 10) applied
+    by `storeboardd` at start (`internal/calm`). Every existing thread is reniced
+    (Linux niceness is per thread; new threads inherit). `GOMAXPROCS` in the
+    environment still wins. Not applied by `mobile`: renicing would reach the app's UI
+    threads.
+  - Hot read-only paths use the stored entries without copying (`FileDB.peek`,
+    `FileDB.view`). Safe because a stored entry is never modified in place: `putLocked`
+    stores a fresh clone. Anything sent on the wire is still sorted by path.
+  - Each store's poll is phased by `i * interval / n` so stores take turns. The 15 s
+    interval is kept (author's call).
+  - `ignore` per store: an ignored path is outside the store - not walked, not
+    indexed, not applied from a peer, never tombstoned. Adding a pattern drops matching
+    entries from the journal without tombstones (`FileDB.Skip`), so no peer deletes
+    anything; the journal also refuses ignored paths on every `Put`.
+- **Rejected:** a rewrite in Rust - the cost was the design (a full re-walk plus whole-
+  journal copies every pass), not the language. Tombstoning newly ignored paths -
+  that would delete build trees on every peer as a side effect of a config change.
+  Supporting `**` and negation - half-supported gitignore semantics are worse than a
+  refusal at `config check`.
+- **Deferred:** inotify-driven scans (per-directory watches, overflow fallback,
+  mmap/FUSE blind spots, Android): measure after this lands.
+- **Reversible:** yes - drop `cpu`/`ignore` from the config; journals rebuild ignored
+  entries on the next scan.
+

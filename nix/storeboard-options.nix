@@ -213,6 +213,19 @@ rec {
         symlinks = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
         permissions = lib.mkOption { type = lib.types.nullOr permSubmodule; default = null; };
         links = lib.mkOption { type = lib.types.attrsOf lib.types.str; default = { }; };
+        ignore = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          example = [ "target/" "node_modules/" "__pycache__/" ];
+          description = ''
+            Paths that are not part of the store: never indexed, sent,
+            applied or deleted. A gitignore subset: a name without a slash
+            matches at any depth, a trailing `/` matches directories only, a
+            leading `/` anchors to the store root; `*`, `?` and `[...]` glob.
+            Adding a pattern drops the matching entries from the journal
+            without deleting anything, here or on peers.
+          '';
+        };
       };
     };
 
@@ -317,6 +330,32 @@ rec {
     '';
   };
 
+  cpu = lib.mkOption {
+    type = lib.types.nullOr (
+      lib.types.submodule {
+        options = {
+          threads = lib.mkOption {
+            type = lib.types.nullOr lib.types.ints.unsigned;
+            default = null;
+            example = 4;
+            description = "OS threads the daemon may run Go code on (GOMAXPROCS); 0 is every core. Null means 2.";
+          };
+          nice = lib.mkOption {
+            type = lib.types.nullOr (lib.types.ints.between 0 19);
+            default = null;
+            description = "The daemon's niceness (disk I/O priority follows it). Null means 10.";
+          };
+        };
+      }
+    );
+    default = null;
+    description = ''
+      How much of the processor the daemon may take. It is background work:
+      by default it runs on two threads at niceness 10, so a rescan never
+      competes with a game or a build.
+    '';
+  };
+
   # One Permissions block, shared by the group default, the store
   # declaration and the per-machine override, so they cannot drift apart.
   permSubmodule = lib.types.submodule {
@@ -371,6 +410,7 @@ rec {
 	  }
 	  // lib.optionalAttrs (s.symlinks != [ ]) { symlinks = s.symlinks; }
 	  // lib.optionalAttrs (s.links != { }) { links = s.links; }
+	  // lib.optionalAttrs (s.ignore != [ ]) { ignore = s.ignore; }
 	  // lib.optionalAttrs (s.permissions != null) {
 	    permissions = lib.filterAttrs (_: v: v != null) s.permissions;
 	  }
@@ -431,6 +471,11 @@ rec {
         { enable = cfg.cache.enable; }
         // lib.optionalAttrs (cfg.cache.maxBytes != null) { maxBytes = cfg.cache.maxBytes; }
         // lib.optionalAttrs (cfg.cache.idle != null) { idle = cfg.cache.idle; };
+    }
+    // lib.optionalAttrs (cfg ? cpu && cfg.cpu != null) {
+      cpu =
+        lib.optionalAttrs (cfg.cpu.threads != null) { threads = cfg.cpu.threads; }
+        // lib.optionalAttrs (cfg.cpu.nice != null) { nice = cfg.cpu.nice; };
     };
   checkedConfig =
     package: cfg: name:

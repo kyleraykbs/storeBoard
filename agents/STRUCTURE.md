@@ -28,6 +28,11 @@ Go module `codeberg.org/kyleraykbs/storeboard`.
   tree (`symlinks.go`: canonical dirs, child links, external symlinks,
   takeover), and permissions (`perms.go`). There is no mount state machine:
   a store's canonical dir is stable, and attach/detach is a liveness flag.
+- `internal/ignore` — a store's ignore list: a gitignore subset compiled
+  to a matcher (`Leaf` for the scanner, which prunes ignored directories,
+  `Path` for journal and wire paths).
+- `internal/calm` — keeps the daemon in the background: GOMAXPROCS bound and
+  per-thread niceness (Linux niceness is per thread). Daemon only.
 - `internal/transport` — the peer wire: listener, dial loops, hello
   handshake, keepalives, cross-dial tie-break; hands frames to a Handler
   (the engine).

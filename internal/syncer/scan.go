@@ -103,6 +103,12 @@ func (e *Engine) scan(fs *StoreState, tombstones bool) ([]*Entry, error) {
 			// collected: reconcileDirs decides which of them need an entry.
 			if path != root {
 				if rel, rerr := filepath.Rel(root, path); rerr == nil {
+					if fs.ignore.Leaf(rel, true) {
+						// Outside the store: not walked, so nothing beneath it
+						// is indexed - or seen, which is harmless, because the
+						// journal holds no entry under it to tombstone.
+						return filepath.SkipDir
+					}
 					dirs = append(dirs, rel)
 				}
 			}
@@ -125,6 +131,9 @@ func (e *Engine) scan(fs *StoreState, tombstones bool) ([]*Entry, error) {
 		if rerr != nil {
 			return rerr
 		}
+		if fs.ignore.Leaf(rel, false) {
+			return nil
+		}
 		info, ierr := d.Info()
 		if ierr != nil {
 			return nil
@@ -136,7 +145,8 @@ func (e *Engine) scan(fs *StoreState, tombstones bool) ([]*Entry, error) {
 		}
 		seen[rel] = true
 
-		cur := fs.db.Get(rel)
+		// Read-only: every use below either compares it or clones it.
+		cur := fs.db.peek(rel)
 		if cur != nil && !cur.Deleted && cur.Size == info.Size() && cur.MTime == info.ModTime().UnixNano() {
 			return nil // untouched
 		}
@@ -236,7 +246,9 @@ func (e *Engine) scan(fs *StoreState, tombstones bool) ([]*Entry, error) {
 	// root that is demonstrably the same directory (same device and inode as
 	// when its files were last all there) may lose that many in one pass;
 	// anything else is treated as unavailable, not as a mass deletion.
-	all := fs.db.All()
+	// Uncopied (see FileDB.view): the loops below only read these, and every
+	// write goes through a clone.
+	all := fs.db.view()
 	if tombstones {
 		held, vanishing := 0, 0
 		for _, ent := range all {
@@ -425,7 +437,7 @@ func (e *Engine) reconcileDirs(fs *StoreState, dirs []string, files map[string]b
 
 	var changed []*Entry
 	for _, d := range dirs {
-		cur := fs.db.Get(d)
+		cur := fs.db.peek(d) // read-only; tombstoneEntry clones
 		live := cur != nil && !cur.Deleted
 		switch {
 		case hasFiles[d]:
@@ -467,7 +479,7 @@ func (e *Engine) reconcileDirs(fs *StoreState, dirs []string, files map[string]b
 	if !tombstones {
 		return changed
 	}
-	for _, ent := range fs.db.All() {
+	for _, ent := range fs.db.view() {
 		if !ent.Dir || ent.Deleted || present[ent.Path] || underAny(ent.Path, unreadable) {
 			continue
 		}

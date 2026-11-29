@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"codeberg.org/kyleraykbs/storeboard/internal/ignore"
 	"codeberg.org/kyleraykbs/storeboard/pkg/api"
 )
 
@@ -301,6 +302,50 @@ func (c *Config) CacheSettings() (maxBytes int64, idle time.Duration, err error)
 	return maxBytes, idle, nil
 }
 
+// CPU bounds the daemon's share of the processor. A sync daemon is
+// background work: left to itself, Go runs on every core, and a rescan of a
+// large store plus the collection after it took half of a 16-thread desktop
+// in a burst - enough to stall a game. Both knobs apply to the daemon
+// (storeboardd) only, never to an app that embeds the engine.
+type CPU struct {
+	// Threads is how many OS threads may run Go code at once (GOMAXPROCS),
+	// which also bounds the garbage collector. Unset is 2; 0 means every
+	// core. A GOMAXPROCS environment variable overrides it.
+	Threads *int `json:"threads,omitempty"`
+	// Nice is the daemon's scheduling niceness, 0 to 19: higher yields more
+	// readily to everything else. Unset is 10. The kernel derives disk I/O
+	// priority from it too.
+	Nice *int `json:"nice,omitempty"`
+}
+
+// The CPU bounds when none are declared.
+const (
+	DefaultCPUThreads = 2
+	DefaultCPUNice    = 10
+)
+
+// CPUSettings is the daemon's thread bound (0: no bound) and niceness.
+func (c *Config) CPUSettings() (threads, nice int, err error) {
+	threads, nice = DefaultCPUThreads, DefaultCPUNice
+	cc := c.CPU
+	if cc == nil {
+		return threads, nice, nil
+	}
+	if cc.Threads != nil {
+		if *cc.Threads < 0 {
+			return 0, 0, fmt.Errorf("cpu threads %d: must not be negative (0 means every core)", *cc.Threads)
+		}
+		threads = *cc.Threads
+	}
+	if cc.Nice != nil {
+		if *cc.Nice < 0 || *cc.Nice > 19 {
+			return 0, 0, fmt.Errorf("cpu nice %d: must be between 0 and 19", *cc.Nice)
+		}
+		nice = *cc.Nice
+	}
+	return threads, nice, nil
+}
+
 // StreamPolicy is how a `remote` store behaves when no holder answers.
 type StreamPolicy string
 
@@ -336,6 +381,10 @@ type Store struct {
 	Symlinks    []string          `json:"symlinks,omitempty"`
 	Permissions *Permissions      `json:"permissions,omitempty"`
 	Links       map[string]string `json:"links,omitempty"`
+	// Ignore lists paths that are not part of the store (build output,
+	// caches): never indexed, sent, applied or deleted. Patterns are a
+	// gitignore subset - see internal/ignore.
+	Ignore []string `json:"ignore,omitempty"`
 }
 
 // Config is the complete configuration, shared by the daemon and the CLI.
@@ -385,6 +434,10 @@ type Config struct {
 	// read file data in (see Cache).
 	Cache *Cache `json:"cache,omitempty"`
 
+	// CPU, per machine, is how much of the processor the daemon may take
+	// (see CPU).
+	CPU *CPU `json:"cpu,omitempty"`
+
 	// Permissions overrides, per store on THIS machine, the ownership and
 	// mode the daemon gives the store's entries.
 	Permissions map[string]Permissions `json:"permissions,omitempty"`
@@ -416,6 +469,7 @@ type StoreView struct {
 	Symlinks    []string
 	Links       map[string]string
 	Permissions *Permissions
+	Ignore      []string
 	Dir         string
 }
 
@@ -766,6 +820,11 @@ func (c *Config) Validate() error {
 		if err := v.Permissions.Validate(fmt.Sprintf("store %s permissions", v.ID)); err != nil {
 			return err
 		}
+		for _, p := range v.Ignore {
+			if err := ignore.Check(p); err != nil {
+				return fmt.Errorf("store %q: %w", v.ID, err)
+			}
+		}
 		if v.Offline != nil {
 			switch v.Offline.Policy {
 			case "", StreamQueueUnbounded, StreamQueueCapped, StreamQueueReadOnly:
@@ -858,6 +917,9 @@ func (c *Config) Validate() error {
 	if _, _, err := c.CacheSettings(); err != nil {
 		return err
 	}
+	if _, _, err := c.CPUSettings(); err != nil {
+		return err
+	}
 
 	for store, p := range c.Permissions {
 		if !seenID[store] {
@@ -942,6 +1004,7 @@ func (c *Config) StoreViews() []StoreView {
 			Symlinks:    append([]string(nil), s.Symlinks...),
 			Links:       links,
 			Permissions: mergePerms(nil, s.Permissions),
+			Ignore:      slices.Clone(s.Ignore),
 			Dir:         filepath.Join(c.Root, id),
 		})
 	}

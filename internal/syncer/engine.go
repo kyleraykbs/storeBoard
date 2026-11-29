@@ -22,6 +22,7 @@ import (
 
 	"codeberg.org/kyleraykbs/storeboard/internal/config"
 	"codeberg.org/kyleraykbs/storeboard/internal/gatehouse"
+	"codeberg.org/kyleraykbs/storeboard/internal/ignore"
 	"codeberg.org/kyleraykbs/storeboard/internal/store"
 	"codeberg.org/kyleraykbs/storeboard/internal/streamfs"
 	"codeberg.org/kyleraykbs/storeboard/internal/transport"
@@ -80,8 +81,11 @@ type StoreState struct {
 	root        string // canonical directory: <root>/<id>
 	symlinks    []string
 	links       map[string]string // target store id -> relative path
-	linkState   []api.StoreSymlink
-	state       string
+	// ignore is the store's ignore list: paths outside the store, never
+	// indexed, sent, applied or tombstoned. Nil ignores nothing.
+	ignore    *ignore.Matcher
+	linkState []api.StoreSymlink
+	state     string
 
 	// tree is a streamed store's journal as a directory index, kept in step
 	// with every journal write; mount serves it, non-nil while mounted.
@@ -654,6 +658,22 @@ func New(cfg *config.Config, logger *slog.Logger) (*Engine, error) {
 		if err != nil {
 			return nil, err
 		}
+		ign, err := ignore.Compile(v.Ignore)
+		if err != nil {
+			return nil, fmt.Errorf("store %q: %w", v.ID, err)
+		}
+		// Entries recorded before a pattern was added leave the journal now,
+		// without tombstones: peers keep their copies, and this machine's
+		// files stay on disk, simply no longer part of the store.
+		var skip func(string, bool) bool
+		if ign != nil {
+			skip = ign.Path
+		}
+		if dropped, err := db.Skip(skip); err != nil {
+			return nil, fmt.Errorf("store %q: dropping ignored paths: %w", v.ID, err)
+		} else if dropped > 0 {
+			logger.Info("dropped ignored paths from the journal; they stay on disk and on peers", "store", v.ID, "paths", dropped)
+		}
 		streamMode := v.Sync == config.SyncStream
 		unstream, blocked := false, ""
 		if !streamMode && e.wasStreamed(v.ID, db, v.Dir) {
@@ -702,6 +722,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Engine, error) {
 			offline:   v.Offline,
 			symlinks:  v.Symlinks,
 			links:     v.Links,
+			ignore:    ign,
 			state:     state,
 			db:        db,
 			hist:      hist,
@@ -759,11 +780,16 @@ func (e *Engine) Run(ctx context.Context) {
 		defer wg.Done()
 		e.linkLoop(ctx)
 	}()
-	for _, fs := range e.stores {
+	for i, fs := range e.stores {
+		// Each store's poll is offset by an even share of the interval, so
+		// the stores take turns instead of all walking their trees in the
+		// same instant: together they made one burst wide enough to stall
+		// a game every fifteen seconds.
+		phase := e.scanEvery * time.Duration(i) / time.Duration(len(e.stores))
 		wg.Add(1)
 		go func(fs *StoreState) {
 			defer wg.Done()
-			e.scanLoop(ctx, fs)
+			e.scanLoop(ctx, fs, phase)
 		}(fs)
 		if fs.stream && fs.migr != nil {
 			wg.Add(1)
@@ -961,14 +987,31 @@ func (e *Engine) prepareRoot(fs *StoreState) {
 	ready("store", fs.name, "root", fs.root, "state", fs.state)
 }
 
-func (e *Engine) scanLoop(ctx context.Context, fs *StoreState) {
+func (e *Engine) scanLoop(ctx context.Context, fs *StoreState, phase time.Duration) {
 	e.scanOnce(fs)
 	// A pre-existing journal may contain files before the first scan. Send its
 	// complete post-scan index once; fresh stores use ordinary scan deltas and
 	// avoid duplicate startup index races.
-	if len(fs.db.All()) > 0 {
+	if fs.db.Count() > 0 {
 		if err := e.broadcastFullIndex(fs); err != nil {
 			e.logger.Debug("initial index", "store", fs.name, "error", err)
+		}
+	}
+	// The first scan runs at once; the polls after it start at this store's
+	// phase. A ScanSoon in the meantime is still served straight away.
+	if phase > 0 {
+		wait := time.NewTimer(phase)
+	waiting:
+		for {
+			select {
+			case <-ctx.Done():
+				wait.Stop()
+				return
+			case <-fs.scanSoon:
+				e.scanOnce(fs)
+			case <-wait.C:
+				break waiting
+			}
 		}
 	}
 	t := time.NewTicker(e.scanEvery)

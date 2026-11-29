@@ -61,6 +61,13 @@ Strict JSON; unknown keys are an error. The model, in full in
     becomes a symlink to `~/Storeboard/documents`.
   - `permissions` — ownership and directory mode; overrides the parent field
     by field.
+  - `ignore` — paths that are not part of the store (build output, caches):
+    never indexed, sent, applied or deleted. A gitignore subset: `target`
+    matches a name at any depth, `target/` directories only, `/result`
+    only at the store root, and `*`, `?`, `[...]` glob within a name;
+    `**` and `!negation` are refused. Adding a pattern drops the matching
+    entries from the journal without a tombstone, so nothing is deleted,
+    here or on any peer: the files simply stop being part of the store.
   - `stores` — child stores.
 - `inheritance` — undeclared means follow the parent. Group, `sync`,
   `permissions` and the backup opt-out all resolve nearest-declared-wins; a
@@ -73,6 +80,12 @@ Strict JSON; unknown keys are an error. The model, in full in
   root-owned is the common override. Modes are directories only — files keep
   the mode they were synced with.
 - `backup` — opt-in per machine, one `keep` window, per-store opt-out by id.
+- `cpu` — how much of the processor the daemon takes, per machine. It is
+  background work: `threads` (GOMAXPROCS, which also bounds the garbage
+  collector; default 2, 0 for every core) and `nice` (0–19, default 10;
+  disk I/O priority follows it). A `GOMAXPROCS` environment variable
+  overrides `threads`. Applies to `storeboardd`, never to an app embedding
+  the engine.
 - everything the daemon stores (blobs, journals, history, trash) lives under
   the one `dataDir`.
 
@@ -129,7 +142,9 @@ tree, the root and the symlinks are declared fresh.
   report `busy`.
   resolved values show up in `status` (`sync[].permissions`).
 - Scans run every 15 s; `STOREBOARD_SCAN_INTERVAL` (a duration, e.g.
-  `200ms`) overrides that for tests and tight loops.
+  `200ms`) overrides that for tests and tight loops. Stores take turns: each
+  store's poll is offset by an even share of the interval, so their walks
+  never land in the same instant.
 
 ### Takeover
 

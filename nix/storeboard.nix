@@ -158,6 +158,7 @@ in
       backup
       trash
       cache
+      cpu
       ;
   };
 

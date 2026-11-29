@@ -164,7 +164,7 @@ func encodeSums(sums []uint64) []byte {
 
 // sendDigestTo offers a peer this side's digest of one store.
 func (e *Engine) sendDigestTo(peer string, fs *StoreState) error {
-	entries := fs.db.All()
+	entries := fs.db.view() // read-only: the digest only hashes them
 	nbits := digestBits(len(entries))
 	return e.sendTo(peer, frame{Type: "digest", Store: fs.name, Bits: nbits, Sums: encodeSums(e.digest(fs, entries, nbits))})
 }
@@ -183,7 +183,7 @@ func (e *Engine) handleDigest(peer string, fr *frame) {
 		_ = e.sendIndexTo(peer, fs, fs.db.All())
 		return
 	}
-	entries := fs.db.All()
+	entries := fs.db.view() // read-only; what is sent is sorted below
 	mine := e.digest(fs, entries, fr.Bits)
 	var differ []int
 	for i, s := range mine {
@@ -219,7 +219,7 @@ func (e *Engine) handlePull(peer string, fr *frame) {
 	if len(buckets) == 0 {
 		return
 	}
-	if err := e.sendIndexTo(peer, fs, entriesInBuckets(fs.db.All(), fr.Bits, buckets)); err != nil {
+	if err := e.sendIndexTo(peer, fs, entriesInBuckets(fs.db.view(), fr.Bits, buckets)); err != nil {
 		e.logger.Debug("pull reply", "peer", peer, "store", fs.name, "error", err)
 	}
 }
@@ -235,6 +235,9 @@ func entriesInBuckets(entries []*Entry, nbits int, buckets []int) []*Entry {
 			out = append(out, ent)
 		}
 	}
+	// The journal view is unordered; the wire has always carried an index in
+	// path order (parents before children), so only the subset is sorted.
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
 }
 

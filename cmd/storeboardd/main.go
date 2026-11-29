@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"codeberg.org/kyleraykbs/storeboard/internal/calm"
 	"codeberg.org/kyleraykbs/storeboard/internal/config"
 	"codeberg.org/kyleraykbs/storeboard/internal/server"
 )
@@ -40,6 +41,16 @@ func run() int {
 	if err != nil {
 		logger.Error("invalid config", "error", err)
 		return 1
+	}
+	// Background work first: bounded threads and a lower priority before
+	// the first scan, so the daemon never competes with what the machine is
+	// for. A failure to renice (no permission) is worth a line, not a stop.
+	if threads, nice, err := declared.CPUSettings(); err == nil {
+		inEffect, rerr := calm.Apply(threads, nice)
+		if rerr != nil {
+			logger.Warn("could not lower the daemon's priority", "nice", nice, "error", rerr)
+		}
+		logger.Info("cpu", "threads", inEffect, "nice", nice)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

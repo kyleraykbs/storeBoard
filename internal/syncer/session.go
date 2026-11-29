@@ -239,6 +239,12 @@ func (e *Engine) handleIndex(peer string, fr *frame) {
 		rem.Local = false
 		loc := fs.db.Get(rem.Path)
 		e.ackQueue(peer, fs, rem)
+		if fs.ignore.Path(rem.Path, rem.Dir) {
+			// Outside the store on this machine: nothing to fetch, apply or
+			// answer. The journal refuses the path anyway; stopping here also
+			// keeps its bytes from being fetched and written into the tree.
+			continue
+		}
 
 		if rem.Dir {
 			e.handleDirEntry(peer, fs, rem, loc)
@@ -770,6 +776,14 @@ func (e *Engine) handleRename(peer string, fr *frame) {
 		return
 	}
 	if fs.stream {
+		return
+	}
+	// Either side may be a directory, so both are judged as one (the
+	// broader test: a directory matches every pattern a file does).
+	if fs.ignore.Path(fr.Path, true) || fs.ignore.Path(fr.To, true) {
+		// A move into or out of what this machine ignores is not a move
+		// inside its store. The index that follows says what to do with the
+		// side that is in it (a tombstone, or a new file to fetch).
 		return
 	}
 	fs.scanMu.Lock()

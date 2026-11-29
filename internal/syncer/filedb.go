@@ -86,6 +86,34 @@ type FileDB struct {
 	torn bool
 	// corrupt counts unreadable lines found at open.
 	corrupt int
+	// skip, when set, names paths outside the journal (a store's ignore
+	// list): putting one is a no-op, so no path the store ignores is ever
+	// recorded, whichever code path tries.
+	skip func(path string, dir bool) bool
+}
+
+// Skip keeps every path skip accepts out of the journal, drops the ones it
+// already holds (no tombstone: an ignored path is outside the store, not
+// deleted from it, so peers keep their copies) and returns how many went.
+func (d *FileDB) Skip(skip func(path string, dir bool) bool) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.skip = skip
+	if skip == nil || d.closed {
+		return 0, nil
+	}
+	n := 0
+	for p, ent := range d.entries {
+		if skip(p, ent.Dir) {
+			delete(d.entries, p)
+			n++
+		}
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	d.gen++
+	return n, d.checkpointLocked()
 }
 
 // Gen is a counter that moves whenever the journal's state changes.
@@ -325,6 +353,9 @@ func (d *FileDB) putLocked(e *Entry) error {
 	// periodically, and each of those passes used to append a line per path:
 	// an idle mesh grew journals by megabytes a minute, and a store with a
 	// few thousand files collected gigabytes of identical lines.
+	if d.skip != nil && d.skip(e.Path, e.Dir) {
+		return nil
+	}
 	prev := d.entries[e.Path]
 	if prev != nil && sameEntry(prev, e) {
 		return nil
@@ -445,6 +476,33 @@ func (d *FileDB) All() []*Entry {
 	out := make([]*Entry, 0, len(d.entries))
 	for _, p := range d.pathsLocked() {
 		out = append(out, d.entries[p].clone())
+	}
+	return out
+}
+
+// peek returns the stored entry itself, not a copy. Stored entries are never
+// modified in place (putLocked stores a fresh clone and replaces the map
+// value), so the pointer stays a consistent snapshot of that version; the
+// caller must treat it as read-only and clone before changing anything.
+// It is what a hot read-only loop uses instead of Get: the scanner asks
+// about every file on every pass, and cloning each entry's version vector
+// to compare a size and an mtime was most of a large store's garbage.
+func (d *FileDB) peek(path string) *Entry {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.entries[path]
+}
+
+// view returns every stored entry, unsorted and uncopied (see peek: the
+// entries are read-only). All clones and sorts the whole journal, which on
+// a store of a few hundred thousand files is hundreds of megabytes of
+// garbage per call; the scanner and the digest called it on every pass.
+func (d *FileDB) view() []*Entry {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]*Entry, 0, len(d.entries))
+	for _, ent := range d.entries {
+		out = append(out, ent)
 	}
 	return out
 }
