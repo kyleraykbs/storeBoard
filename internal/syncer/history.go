@@ -28,10 +28,11 @@ type Version struct {
 // data directory, replayed into memory at open (then checkpointed, like the
 // journals) and rewritten only when retention prunes it.
 //
-// Retention is the thinning schedule: the newest version of each hour for a
-// day, of each day for a week, of each week for a month, of each month for a
-// year, and of each year beyond that — and nothing older than the keep
-// window at all. The current version of a file is never dropped.
+// Retention is the thinning schedule, by when each version was replaced:
+// the last one replaced in each hour for a day, in each day for a week, in
+// each week for a month, in each month for a year, and in each year beyond
+// that — and nothing replaced longer ago than the keep window at all. The
+// current version of a file is never dropped.
 type History struct {
 	mu      sync.Mutex
 	path    string
@@ -211,9 +212,10 @@ func (h *History) Prune(now time.Time) []string {
 }
 
 // keepMask decides, for a file's versions in chronological order, which to
-// keep: the newest of each hour for a day, of each day for a week, of each
-// week for a month, of each month for a year, of each year beyond — and
-// nothing older than keep. The last version is always kept.
+// keep: of the versions replaced in each hour, the last, for a day; in each
+// day for a week, each week for a month, each month for a year, each year
+// beyond — and nothing replaced longer ago than keep. A version's age is
+// how long ago it was replaced. The current version is always kept.
 func keepMask(versions []Version, now time.Time, keep time.Duration) []bool {
 	out := make([]bool, len(versions))
 	if len(versions) == 0 {
@@ -230,14 +232,25 @@ func keepMask(versions []Version, now time.Time, keep time.Duration) []bool {
 			// exists for. The loop below used to overwrite this with "past
 			// the deadline", so every file untouched for longer than the
 			// window lost its only version, and the collector its bytes.
-			// (A deletion record is not a current file: it expires.)
+			// It takes no bucket: the buckets are for replaced versions.
 			out[i] = true
-			if age := now.Sub(time.Unix(0, v.Time)); age >= 0 && age <= keep {
-				seen[bucketKey(age)] = true
-			}
 			continue
 		}
-		age := now.Sub(time.Unix(0, v.Time))
+		if i == last {
+			// A deletion record is not a current file: it expires, counted
+			// from the deletion. It takes no bucket either, so the version
+			// it removed (whose bytes a restore brings back) keeps its own.
+			age := now.Sub(time.Unix(0, v.Time))
+			out[i] = age <= keep
+			continue
+		}
+		// A replaced version ages from when it was replaced, not from when
+		// it was recorded. Counted from its recording, a photo untouched
+		// for longer than the window and then overwritten (corrupted on a
+		// peer, say) lost its last good version at the next prune; and the
+		// version just replaced shared the current one's hour bucket and
+		// was thinned away within the hour.
+		age := now.Sub(time.Unix(0, versions[i+1].Time))
 		switch {
 		case age < 0:
 			out[i] = true // clock skew: keep rather than throw away

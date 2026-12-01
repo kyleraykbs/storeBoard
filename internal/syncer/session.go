@@ -1294,6 +1294,9 @@ func (e *Engine) applyEntry(fs *StoreState, ent *Entry) error {
 	// store rather than away (fileState.keep), because a peer that resolved a
 	// conflict against it may still be about to ask for them.
 	before := statFile(dst)
+	// The version being replaced, when the journal vouches for the file on
+	// disk: recorded below if the history has not seen it yet.
+	var displaced *Entry
 	if before.exists {
 		loc := fs.db.Get(ent.Path)
 		if loc == nil || loc.Deleted || loc.Size != before.size || loc.MTime != before.mtime {
@@ -1317,6 +1320,7 @@ func (e *Engine) applyEntry(fs *StoreState, ent *Entry) error {
 			}
 		} else if loc.Local && !loc.Dir && loc.Blob != "" && loc.Blob != ent.Blob && store.ValidSum(loc.Blob) {
 			before.keep = loc.Blob
+			displaced = loc.clone()
 		}
 	}
 
@@ -1332,6 +1336,15 @@ func (e *Engine) applyEntry(fs *StoreState, ent *Entry) error {
 	// than "the bytes never arrived".
 	ent.Local = true
 	_ = fs.db.Put(ent)
+	// A file the history never recorded (it predates backup here, or never
+	// changed since) was kept only in the tree. Its bytes went into the
+	// content store above (fileState.keep); recording the version is what
+	// keeps them there past the displaced grace, so an overwrite from a peer
+	// - a corrupted copy, say - leaves the last good version restorable.
+	// Record skips it when it is already the history's newest version.
+	if displaced != nil && e.store.Has(displaced.Blob) {
+		e.record(fs, displaced)
+	}
 	e.record(fs, ent)
 	// The tree holds these bytes; keeping the content-store copy as well
 	// would store every file twice on this machine.
@@ -1562,6 +1575,17 @@ func (e *Engine) applyDelete(fs *StoreState, loc *Entry) error {
 			// The rename moved the file; the path is free and the caller's
 			// tombstone stands. Nothing left to trash.
 			return nil
+		}
+	}
+	// The deletion record names the bytes it removed, so a restore brings
+	// them back - but only the trash holds them for a file the history never
+	// recorded, and the trash keeps a file for a week, not the history's
+	// window. Put a copy in the content store, where the record keeps it.
+	if fs.hist != nil && info.Mode().IsRegular() && loc.Blob != "" && store.ValidSum(loc.Blob) && !e.store.Has(loc.Blob) {
+		if stored, aerr := e.adoptFile(src, loc.Blob); aerr != nil {
+			e.logger.Warn("deleted file kept in the trash only", "store", fs.name, "path", loc.Path, "error", aerr)
+		} else if stored != loc.Blob {
+			e.logger.Warn("deleted file is not the version the journal names; kept in the trash only", "store", fs.name, "path", loc.Path)
 		}
 	}
 	trash := filepath.Join(e.dataDir, "trash", fs.name)

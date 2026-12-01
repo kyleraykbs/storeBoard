@@ -170,9 +170,12 @@ Opt-in per machine (`backup.enable`), with one window (`backup.keep`, default
 transition is recorded per store as a line referencing the blob that holds
 those bytes — the content store is append-only, so the bytes are already
 there; the history is what makes them findable. Retention thins the record the
-standard way: the newest version of each hour for a day, each day for a week,
-each week for a month, each month for a year, each year beyond — and nothing
-older than the window. A file's current version is never dropped. A store this
+standard way, by when each version was replaced: the last one replaced in each
+hour for a day, each day for a week, each week for a month, each month for a
+year, each year beyond — and nothing replaced longer ago than the window. A
+file's current version is never dropped. The tree holds it; when a peer's
+update or deletion replaces a version the history has not recorded yet, that
+version goes into the history first, so its bytes stay restorable. A store this
 machine streams keeps no history: its versions belong to the machine
 that holds the content, which is what lets one declaration be right everywhere.
 

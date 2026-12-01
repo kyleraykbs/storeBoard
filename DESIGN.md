@@ -300,11 +300,13 @@ Holders are declared on a group (`holders`) or a store (its own list wins).
   heard from; only a silent peer loses the link.
   Unknown frames are tolerated and noted. TLS with device certificates,
   built on the threat model, precedes anything sensitive.
-- Version history is opt-in per machine and thinned by a fixed schedule: the
-  newest version of each hour for a day, of each day for a week, of each week
-  for a month, of each month for a year, of each year beyond — and nothing
-  older than the keep window (`backup.keep`, default one year). The current
-  version of a file is never dropped. A store that is streamed on a machine
+- Version history is opt-in per machine and thinned by a fixed schedule, by
+  when each version was replaced: the last one replaced in each hour for a
+  day, in each day for a week, in each week for a month, in each month for a
+  year, in each year beyond — and nothing replaced longer ago than the keep
+  window (`backup.keep`, default one year). The current version of a file is
+  never dropped. A version a peer replaces or deletes before the history
+  recorded it is recorded then, its bytes kept from the tree. A store that is streamed on a machine
   keeps no history there. The retention policy and the content collector are
   the only things the daemon ever deletes on its own: the collector frees a
   blob only when no journal, no kept version, no orphan journal and no recent

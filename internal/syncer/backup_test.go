@@ -13,29 +13,33 @@ import (
 
 // The thinning schedule, as a table: hours inside a day, days inside a week,
 // weeks inside a month, months inside a year, years beyond — and the newest
-// version of every file, always.
+// version of every file, always. A version's age is how long ago it was
+// replaced, which is when the next version was recorded.
 func TestKeepMaskThinsBySchedule(t *testing.T) {
 	now := time.Now()
 	at := func(age time.Duration) Version { return Version{Time: now.Add(-age).UnixNano()} }
 	h := time.Hour
 	d := 24 * h
 
+	// Each version is replaced when the next one is recorded; the comment
+	// says when that was, and what happens to the version on that line.
 	versions := []Version{
-		at(400 * d), // older than the default year: dropped
-		at(370 * d), // dropped (past 1y)
-		at(300 * d), // the newest in its year bucket: kept
-		at(200 * d), // dropped: same year bucket as 300d, older
-		at(60 * d),  // month bucket m2: kept
-		at(40 * d),  // m1: kept
-		at(20 * d),  // w2: kept
-		at(10 * d),  // w1: kept
-		at(6 * d),   // d6: kept
-		at(3 * d),   // d3: kept
-		at(30 * h),  // d1: kept
-		at(5 * h),   // h5: kept
-		at(5 * h),   // h5 again: same hour bucket, newer kept above
-		at(1 * h),   // h1: kept
-		at(0),       // the current version: always kept
+		at(410 * d), // 0: replaced 400d ago: dropped (past 1y)
+		at(400 * d), // 1: replaced 370d ago: dropped
+		at(370 * d), // 2: replaced 300d ago: month bucket m10, kept
+		at(300 * d), // 3: replaced 200d ago: m6, kept
+		at(200 * d), // 4: replaced 60d ago: m2, kept
+		at(60 * d),  // 5: replaced 40d ago: m1, kept
+		at(40 * d),  // 6: replaced 20d ago: w2, kept
+		at(20 * d),  // 7: replaced 10d ago: w1, kept
+		at(10 * d),  // 8: replaced 6d ago: d6, kept
+		at(6 * d),   // 9: replaced 3d ago: d3, kept
+		at(3 * d),   // 10: replaced 30h ago: d1, kept
+		at(30 * h),  // 11: replaced 5h ago: h5, but 12 was replaced later in it
+		at(5 * h),   // 12: replaced 5h ago: h5, kept
+		at(5 * h),   // 13: replaced 1h ago: h1, kept
+		at(1 * h),   // 14: replaced just now: h0, kept
+		at(0),       // 15: the current version: always kept
 	}
 	mask := keepMask(versions, now, DefaultKeep)
 
@@ -43,34 +47,67 @@ func TestKeepMaskThinsBySchedule(t *testing.T) {
 		t.Fatal("the current version must always be kept")
 	}
 	if mask[0] || mask[1] {
-		t.Fatal("versions past the deadline must be dropped")
+		t.Fatal("versions replaced past the deadline must be dropped")
 	}
-	if mask[11] && mask[12] {
-		t.Fatal("two versions from the same hour bucket were both kept")
+	if mask[11] {
+		t.Fatal("two versions replaced in the same hour bucket were both kept")
 	}
-	for _, i := range []int{2, 4, 5, 6, 7, 8, 9, 10, 13, 14} {
-		if !mask[i] {
-			t.Errorf("version %d (age %v) should be kept", i, time.Duration(now.UnixNano()-versions[i].Time))
+	for i := 2; i < len(versions); i++ {
+		if i != 11 && !mask[i] {
+			t.Errorf("version %d (replaced %v ago) should be kept", i, time.Duration(now.UnixNano()-versions[min(i+1, len(versions)-1)].Time))
 		}
 	}
 }
 
 // The deadline is the one Kyle asked for: nothing sticks around past it,
-// whatever the schedule would say.
+// whatever the schedule would say - counted from when a version was
+// replaced.
 func TestKeepMaskHonoursTheDeadline(t *testing.T) {
 	now := time.Now()
 	keep := 90 * 24 * time.Hour
 	versions := []Version{
-		{Time: now.Add(-100 * 24 * time.Hour).UnixNano()}, // past 90d
-		{Time: now.Add(-89 * 24 * time.Hour).UnixNano()},  // inside
-		{Time: now.UnixNano()},
+		{Time: now.Add(-120 * 24 * time.Hour).UnixNano()}, // replaced 100d ago
+		{Time: now.Add(-100 * 24 * time.Hour).UnixNano()}, // replaced 89d ago
+		{Time: now.Add(-89 * 24 * time.Hour).UnixNano()},  // current
 	}
 	mask := keepMask(versions, now, keep)
 	if mask[0] {
-		t.Fatal("a version older than the keep window survived")
+		t.Fatal("a version replaced before the keep window survived")
 	}
 	if !mask[1] || !mask[2] {
 		t.Fatal("versions inside the window were dropped")
+	}
+}
+
+// A file untouched for longer than the window and then overwritten - a
+// corrupted copy arriving from a peer - keeps its last good version: it was
+// replaced just now, whenever it was written.
+func TestKeepMaskKeepsTheVersionJustReplaced(t *testing.T) {
+	now := time.Now()
+	vs := []Version{
+		{Time: now.Add(-2 * 365 * 24 * time.Hour).UnixNano(), Blob: "good"},
+		{Time: now.Add(-time.Minute).UnixNano(), Blob: "corrupt"},
+	}
+	if m := keepMask(vs, now, DefaultKeep); !m[0] || !m[1] {
+		t.Fatalf("mask = %v, want both kept", m)
+	}
+	// Three edits within the hour: the one just replaced survives the
+	// current version's hour; the earlier one is thinned.
+	vs = []Version{
+		{Time: now.Add(-50 * time.Minute).UnixNano(), Blob: "a"},
+		{Time: now.Add(-30 * time.Minute).UnixNano(), Blob: "b"},
+		{Time: now.Add(-10 * time.Minute).UnixNano(), Blob: "c"},
+	}
+	if m := keepMask(vs, now, DefaultKeep); m[0] || !m[1] || !m[2] {
+		t.Fatalf("mask = %v, want [false true true]", m)
+	}
+	// A deletion takes no bucket: the version it removed keeps its own.
+	vs = []Version{
+		{Time: now.Add(-30 * time.Minute).UnixNano(), Blob: "a"},
+		{Time: now.Add(-10 * time.Minute).UnixNano(), Blob: "a", Deleted: true},
+	}
+	if m := keepMask(vs, now, DefaultKeep); !m[0] || !m[1] {
+		t.Fatalf("mask = %v, want both kept", m)
 	}
 }
 
@@ -334,5 +371,97 @@ func TestHistoryAppendsSurvivePrune(t *testing.T) {
 	defer again.Close()
 	if got := len(again.Versions("a.txt")); got != 2 {
 		t.Fatalf("versions after reopen = %d, want 2", got)
+	}
+}
+
+// unrecordedNode is a node holding photo.jpg from before history was turned
+// on: the journal knows the file, the history has no version of it, and the
+// content store holds no copy (the tree is the only one).
+func unrecordedNode(t *testing.T) (*node, string) {
+	t.Helper()
+	n := mkNode(t, "b", "a", "127.0.0.1:1", "127.0.0.1:2")
+	n.prepareAll()
+	fs := n.store("docs")
+	writeFile(t, filepath.Join(fs.root, "photo.jpg"), "the good photo", time.Now().Add(-2*365*24*time.Hour))
+	if _, err := n.eng.scan(fs, true); err != nil {
+		t.Fatal(err)
+	}
+	n.eng.Close()
+	n.cfg.Backup = &config.Backup{Enable: true}
+	n.eng = newEngine(t, n.cfg, n.log)
+	n.prepareAll()
+	good := sumOfString("the good photo")
+	fs = n.store("docs")
+	if v := fs.hist.Versions("photo.jpg"); len(v) != 0 || n.eng.store.Has(good) {
+		t.Fatalf("precondition: versions %+v, blob kept %v", v, n.eng.store.Has(good))
+	}
+	return n, good
+}
+
+// A peer overwriting a file the history never recorded - with a corrupted
+// copy, say - leaves the version it replaced restorable, past the displaced
+// grace and the collector.
+func TestOverwriteKeepsAnUnrecordedVersion(t *testing.T) {
+	oldRecent, oldGrace := recentBlob, displacedGrace
+	recentBlob, displacedGrace = 0, 0
+	defer func() { recentBlob, displacedGrace = oldRecent, oldGrace }()
+	n, good := unrecordedNode(t)
+	defer n.eng.Close()
+	eng, fs := n.eng, n.store("docs")
+
+	loc := fs.db.Get("photo.jpg")
+	bad := storeBytes(t, eng, "corrupted bytes")
+	upd := &Entry{Path: "photo.jpg", Blob: bad, Size: int64(len("corrupted bytes")), MTime: time.Now().UnixNano(), Mode: 0o644,
+		VV: MergeVV(loc.VV, map[string]uint64{"a": 1})}
+	if err := eng.applyEntry(fs, upd); err != nil {
+		t.Fatal(err)
+	}
+	if v := fs.hist.Versions("photo.jpg"); len(v) != 2 || v[1].Blob != good || v[0].Blob != bad {
+		t.Fatalf("versions = %+v, want the replaced one recorded before the new one", v)
+	}
+	eng.pruneOnce(time.Now())
+	eng.Collect()
+	if !eng.store.Has(good) {
+		t.Fatal("the replaced version's bytes were collected")
+	}
+	if _, err := eng.Restore(fs.name, os.Getuid(), "photo.jpg", good, time.Time{}, ""); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if got := readFile(t, filepath.Join(fs.root, "photo.jpg")); got != "the good photo" {
+		t.Fatalf("content after restore = %q", got)
+	}
+}
+
+// A peer deleting a file the history never recorded leaves it restorable
+// for the history's window, not just the trash's week.
+func TestRemoteDeleteKeepsAnUnrecordedVersion(t *testing.T) {
+	oldRecent := recentBlob
+	recentBlob = 0
+	defer func() { recentBlob = oldRecent }()
+	n, good := unrecordedNode(t)
+	defer n.eng.Close()
+	eng, fs := n.eng, n.store("docs")
+
+	if err := eng.applyDelete(fs, fs.db.Get("photo.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	gone := fs.db.Get("photo.jpg").clone()
+	gone.Deleted = true
+	_ = fs.db.Put(gone)
+	fs.trashKeep = 7 * 24 * time.Hour           // trash.keep = "1w", as configured
+	later := time.Now().Add(8 * 24 * time.Hour) // the trash has let go
+	eng.pruneOnce(later)
+	eng.Collect()
+	if exists(filepath.Join(eng.dataDir, "trash", "docs", "photo.jpg")) {
+		t.Fatal("trash past its window survived")
+	}
+	if !eng.store.Has(good) {
+		t.Fatal("the deleted file's bytes were collected")
+	}
+	if _, err := eng.Restore(fs.name, os.Getuid(), "photo.jpg", "", time.Time{}, ""); err != nil {
+		t.Fatalf("restore after delete: %v", err)
+	}
+	if got := readFile(t, filepath.Join(fs.root, "photo.jpg")); got != "the good photo" {
+		t.Fatalf("content after restore = %q", got)
 	}
 }

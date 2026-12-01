@@ -599,3 +599,27 @@
 - **Decision (author's call):** a watched store's safety-net rescan runs every minute
   (`watchedScanInterval`), not every 5 min. Unwatched stores keep the 15 s poll.
   Supersedes the interval in "Watched stores: inotify tells the scanner when to look".
+
+## 2026-12-01 — History keeps what a peer replaces, and ages versions from their replacement
+
+- **Found** (Kyle: "on sync if the file changed then it keeps the current version it has
+  as the backup copy"): a file the history never recorded - it predates backup on that
+  machine, or never changed since - lost its last version when a peer overwrote or deleted
+  it. The apply path moved the displaced bytes into the content store, but nothing
+  referenced them, so the collector freed them once the hour's grace was up; a delete left
+  them only in the trash (`trash.keep`, a week). amanita's history held 3 of Documents' 797
+  files and 1390 of Pictures' 2554.
+- **Decision:** `applyEntry` records the displaced version (when the journal vouched for it
+  and its bytes are in the store) before the new one; `applyDelete` copies a file the
+  content store lacks into it before trashing, so the deletion record keeps its bytes for
+  the history's window. `Record` already skips a version that is the history's newest.
+- **And retention:** a replaced version's age is now how long ago it was replaced (the next
+  version's time), not when it was recorded; the current version and deletion records take
+  no bucket. Counted from recording, a file untouched for longer than the window and then
+  overwritten lost its good version at the next prune, and a version just replaced shared
+  the current one's hour bucket and was thinned within the hour - which would also have
+  undone the fix above. One more version per file can survive (the one just replaced).
+- **Not covered:** a file edited in place on the machine that holds it, before the history
+  ever recorded it: the old bytes are gone before the scanner sees the change.
+- **Reversible:** yes - `keepMask` and the two apply paths.
+
