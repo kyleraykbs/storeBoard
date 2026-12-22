@@ -658,3 +658,16 @@
   new config costs one thing instead of all of them.
 - **Fixed on the way:** the cleanup report named other people's own stores to anyone.
 - **Reversible:** yes - delete `byhand.json`; no store's files are touched.
+
+## 2026-12-22 — A phone's links are quiet
+
+- **Decision:** a hello may ask for a ping interval; a link uses the slower side's (at most
+  30 min). The phone asks for 10 min and backs off to 15 min from a peer it can't reach.
+  Digest safety nets run every 3 h with a phone on either end, not every 10 min.
+- **Why:** a ping every 30 s, both ways, kept the phone's radio on and never let TreeNet
+  under it go idle. Changes still travel at once; only the reassurance is rarer.
+- **A second inbound link replaces the first:** a peer dials only when it holds no link, so
+  it has given the old one up. With rare pings a dead one would otherwise hold its place for
+  half an hour. The phone says when its network changed (`Redial`).
+- **Compatible:** a peer without the field is pinged every 30 s as before.
+- **Reversible:** yes.

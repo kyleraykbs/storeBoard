@@ -124,6 +124,9 @@ func Start(configJSON, logPath string) (*Daemon, error) {
 		return nil, err
 	}
 	mgr := transport.New(cfg, logger)
+	// A phone: every packet wakes its radio.
+	eng.SetLowPower()
+	mgr.SetLowPower(10*time.Minute, 15*time.Minute)
 	mgr.SetHandler(eng)
 	var restart atomic.Bool
 	eng.SetLearnedChanged(func() { restart.Store(true) })
@@ -369,6 +372,10 @@ func (d *Daemon) Subscribe(name, sync string) (bool, error) {
 	}
 	return changed, err
 }
+
+// Redial tries the peers that aren't connected now. changed says the phone is
+// on another network, so the links it had are dead.
+func (d *Daemon) Redial(changed bool) { d.mgr.Redial(changed) }
 
 // RestartWanted reports that the stores to carry changed (a subscription,
 // or a peer's offer under the policy): the app stops and starts the engine.

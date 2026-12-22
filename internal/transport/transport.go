@@ -41,6 +41,10 @@ const (
 	bindRetry        = 5 * time.Second
 )
 
+// maxPing caps what a peer may ask for: a link that died quietly is noticed
+// within three of these at worst.
+const maxPing = 30 * time.Minute
+
 // pingInterval is a var only so tests can run keepalive rounds quickly.
 var pingInterval = 30 * time.Second
 
@@ -60,6 +64,11 @@ type hello struct {
 	// Both sides write theirs before reading, so the difference is the skew
 	// give or take half a round trip.
 	Time int64 `json:"time,omitempty"`
+	// PingMs is how often the sender wants to hear and send pings, in
+	// milliseconds: a phone asks for few, since each one wakes its radio.
+	// The link uses the slower side's. Absent from a peer that predates it,
+	// which expects one every pingInterval.
+	PingMs int64 `json:"pingMs,omitempty"`
 	// Features names optional protocol the sender understands; frames only
 	// a newer peer handles are sent to peers that list them.
 	Features []string `json:"features,omitempty"`
@@ -165,17 +174,13 @@ func (p *peerState) snapshot() api.Connection {
 	return out
 }
 
-func (p *peerState) backoff() time.Duration {
+func (p *peerState) backoff(most time.Duration) time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.attempt == 0 {
 		return 0
 	}
-	d := time.Duration(1<<min(p.attempt, 6)) * time.Second
-	if d > maxBackoff {
-		return maxBackoff
-	}
-	return d
+	return min(time.Duration(1<<min(p.attempt, 12))*time.Second, most)
 }
 
 // Handler receives peer lifecycle and frames. The sync engine implements it;
@@ -246,8 +251,12 @@ type Manager struct {
 	// WaitGroup that is already being waited on.
 	closing bool
 
-	// ping is pingInterval as it was when the manager was made.
-	ping time.Duration
+	// ping is pingInterval as it was when the manager was made, wantPing
+	// what this side asks for (SetLowPower), and backoffMax the longest wait
+	// between attempts to reach a peer.
+	ping, wantPing, backoffMax time.Duration
+	// redial is closed and replaced by Redial, under mu.
+	redial chan struct{}
 
 	// listenFn opens a listener; acceptRebind is how long Accept may keep
 	// failing before the listener is closed and bound again. Both are copied
@@ -316,6 +325,7 @@ type Sender interface {
 // transfer that owns the socket for minutes still lets control frames through
 // between chunks.
 type linkWriter struct {
+	ping time.Duration // how often this link is pinged, both ways
 	mu   sync.Mutex
 	cond *sync.Cond
 	busy bool
@@ -452,12 +462,43 @@ func (w *linkWriter) Send(b []byte) error            { return w.writeWith(b, lan
 func (w *linkWriter) SendInteractive(b []byte) error { return w.writeWith(b, laneInteractive) }
 func (w *linkWriter) SendBulk(b []byte) error        { return w.writeWith(b, laneBulk) }
 
+// SetLowPower makes this side of every link a phone's: it asks for a ping
+// only every so often, and tries a peer it can't reach less and less. Call it
+// before Run; tell the manager of network changes with Redial.
+func (m *Manager) SetLowPower(ping, backoffMax time.Duration) {
+	m.wantPing, m.backoffMax = ping, backoffMax
+}
+
+// Redial tries every peer that isn't connected now rather than after its
+// wait, and drops the links there are when fresh is set: the network under
+// them is gone, which TCP alone would take long to notice.
+func (m *Manager) Redial(fresh bool) {
+	m.mu.Lock()
+	close(m.redial)
+	m.redial = make(chan struct{})
+	peers := make([]*peerState, 0, len(m.peers))
+	for _, p := range m.peers {
+		peers = append(peers, p)
+	}
+	m.mu.Unlock()
+	for _, p := range peers {
+		p.mu.Lock()
+		p.attempt = 0
+		c := p.conn
+		p.mu.Unlock()
+		if fresh && c != nil {
+			c.Close()
+		}
+	}
+}
+
 // New prepares the manager. No sockets are opened until Run.
 func New(cfg *config.Config, logger *slog.Logger) *Manager {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	m := &Manager{cfg: cfg, logger: logger, peers: map[string]*peerState{}, ping: pingInterval,
+		wantPing: pingInterval, backoffMax: maxBackoff, redial: make(chan struct{}),
 		listenFn: listenTCP, acceptRebind: acceptRebindAfter}
 	now := time.Now().UTC()
 	for name, p := range cfg.Peers {
@@ -691,11 +732,14 @@ func (m *Manager) dialLoop(ctx context.Context, p *peerState) {
 			}
 			continue
 		}
-		delay := p.backoff()
+		m.mu.Lock()
+		redial := m.redial
+		m.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(delay):
+		case <-redial:
+		case <-time.After(p.backoff(m.backoffMax)):
 		}
 		m.tryDial(ctx, p)
 	}
@@ -787,7 +831,7 @@ func (m *Manager) handshake(c net.Conn, token string, friend bool) (hello, *bufi
 	if fh, ok := m.getHandler().(FeatureHandler); ok {
 		features = fh.Features()
 	}
-	line, err := json.Marshal(hello{Protocol: WireVersion, Name: m.cfg.Peer, Version: version.Version, Time: time.Now().UnixNano(), Features: features, Token: token})
+	line, err := json.Marshal(hello{Protocol: WireVersion, Name: m.cfg.Peer, Version: version.Version, Time: time.Now().UnixNano(), Features: features, Token: token, PingMs: m.wantPing.Milliseconds()})
 	if err != nil {
 		return got, nil, err
 	}
@@ -880,6 +924,10 @@ func (m *Manager) register(ctx context.Context, h hello, c net.Conn, reader *buf
 	if p.conn != nil && p.conn != c {
 		old := p.conn
 		switch {
+		case direction == "inbound" && p.direction == "inbound":
+			// The peer dials only when it holds no link, so it has given the
+			// old one up (it changed networks, say): the new one is it.
+			old.Close()
 		case p.direction == preferred:
 			// The existing link has the canonical direction.
 			p.mu.Unlock()
@@ -912,6 +960,10 @@ func (m *Manager) register(ctx context.Context, h hello, c net.Conn, reader *buf
 	// frame handling is stalled.
 	w.heard.Store(time.Now().UnixNano())
 	ping := m.ping
+	if h.PingMs > 0 {
+		ping = min(max(m.wantPing, time.Duration(h.PingMs)*time.Millisecond), max(maxPing, m.ping))
+	}
+	w.ping = ping
 	w.alive = func() bool { return time.Since(time.Unix(0, w.heard.Load())) < 2*ping }
 	// Told to the handler in the same critical section that installed the
 	// link: see peerState.events.
@@ -1054,7 +1106,7 @@ func (m *Manager) serveLink(ctx context.Context, p *peerState, c net.Conn, w *li
 		m.dropLink(p, c, w)
 	}()
 	go func() {
-		t := time.NewTicker(m.ping)
+		t := time.NewTicker(w.ping)
 		defer t.Stop()
 		for {
 			select {
@@ -1083,7 +1135,7 @@ func (m *Manager) serveLink(ctx context.Context, p *peerState, c net.Conn, w *li
 	// ping did not - and writing it is what blocked this loop. A peer from
 	// before this change does not miss the pongs for the same reason: its
 	// liveness is any read too, and this side's pings keep arriving.
-	idle := 3 * m.ping
+	idle := 3 * w.ping
 	for {
 		_ = c.SetReadDeadline(time.Now().Add(idle))
 		raw, err := readLine(reader, maxFrame)

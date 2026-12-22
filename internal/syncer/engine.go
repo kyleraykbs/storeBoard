@@ -251,6 +251,7 @@ type Engine struct {
 	stores         []*StoreState
 	byName         map[string]*StoreState
 	sends          map[string]transport.Sender
+	lowPower       bool                           // SetLowPower
 	wants          map[string]map[string]*pending // wantKey -> slot -> want
 	incoming       map[string]*incomingBlob
 	reads          map[int64]chan readReply
@@ -861,6 +862,30 @@ func (e *Engine) indexLoop(ctx context.Context) {
 // making each of them walk it, was most of an idle mesh's traffic and CPU.
 var fullIndexFloor = 10 * time.Minute
 
+// lowPowerFloor is the same with a phone on either end, where each exchange
+// wakes a radio.
+const lowPowerFloor = 3 * time.Hour
+
+// featureLowPower says the sender is a phone.
+const featureLowPower = "low-power"
+
+// SetLowPower makes this a phone's engine: its safety nets run rarely, and
+// its peers leave it alone more. Call it before Run.
+func (e *Engine) SetLowPower() {
+	e.lowPower = true
+	e.linkEvery, e.indexEvery = 5*time.Minute, 2*time.Minute
+}
+
+func (e *Engine) indexFloor(peer string) time.Duration {
+	e.mu.Lock()
+	send := e.sends[peer]
+	e.mu.Unlock()
+	if e.lowPower || send != nil && peerHasFeature(send, featureLowPower) {
+		return max(lowPowerFloor, fullIndexFloor)
+	}
+	return fullIndexFloor
+}
+
 // queueRetry is how long a streamed store's queue may sit unacknowledged with
 // a holder connected before it is handed over again. Flushes otherwise happen
 // only on a write or on reconnecting, so an op the holder dropped waited for
@@ -906,7 +931,7 @@ func (e *Engine) resendIndexes() {
 			// moved, and on the floor otherwise. A change one side refused
 			// ("leaving it to the next exchange") is retried by the next
 			// one, so this cannot wait the whole floor while things move.
-			if sent && last.gen == gen && now.Sub(last.at) < fullIndexFloor {
+			if sent && last.gen == gen && now.Sub(last.at) < e.indexFloor(peer) {
 				continue
 			}
 			if err := e.offerIndex(peer, fs); err != nil {

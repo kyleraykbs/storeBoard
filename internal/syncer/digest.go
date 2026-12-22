@@ -28,7 +28,11 @@ const featureDigest = "digest"
 
 // Features is what this engine advertises to peers (transport.FeatureHandler).
 func (e *Engine) Features() []string {
-	return append([]string{featureDigest, featureReadCancel, featureBlobCredit, featureOffers}, e.replicaFeatures()...)
+	fs := append([]string{featureDigest, featureReadCancel, featureBlobCredit, featureOffers}, e.replicaFeatures()...)
+	if e.lowPower {
+		fs = append(fs, featureLowPower)
+	}
+	return fs
 }
 
 var _ transport.FeatureHandler = (*Engine)(nil)

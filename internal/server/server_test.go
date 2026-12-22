@@ -22,6 +22,8 @@ import (
 func testConfig(t *testing.T) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
+	// Never the real Sporeprint of the machine the tests run on.
+	t.Setenv("STOREBOARD_SPOREPRINT_SOCKET", filepath.Join(dir, "no-sporeprint"))
 	return &config.Config{
 		ConfigVersion: config.ConfigVersion,
 		Root:          filepath.Join(dir, "Storeboard"),
