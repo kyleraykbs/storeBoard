@@ -6,19 +6,19 @@ import (
 	"sync"
 	"time"
 
-	"codeberg.org/kyleraykbs/storeboard/internal/gatehouse"
+	"codeberg.org/kyleraykbs/storeboard/internal/sporeprint"
 )
 
-// Friends' devices (DESIGN invariant 12): people GateHouse knows, syncing
+// Friends' devices (DESIGN invariant 12): people Sporeprint knows, syncing
 // from devices that are not declared peers. Such a device sees a store only
 // while its person may read it (storeboard.read, or write), and its changes
 // land only where they may write (storeboard.write). It never holds a store
 // for this machine (streamed reads, liveness) and never runs the acting
 // verbs. Every frame from one passes friendFrame first; the answers are
-// GateHouse's, asked of the local agent and kept for friendTTL, so a grant
+// Sporeprint's, asked of the local agent and kept for friendTTL, so a grant
 // taken back stops the next frames, not the next connection.
 
-// friendTTL is how long a GateHouse answer is kept;
+// friendTTL is how long a Sporeprint answer is kept;
 // STOREBOARD_FRIEND_TTL overrides it (tests).
 var friendTTL = 30 * time.Second
 
@@ -45,7 +45,7 @@ type friendState struct {
 }
 
 // SetFriends tells the engine who is behind a device (the transport knows,
-// from its sign-in) and how to ask GateHouse what a person may do. Call
+// from its sign-in) and how to ask Sporeprint what a person may do. Call
 // before Run.
 func (e *Engine) SetFriends(person func(peer string) string, may func(person, perm, store string) bool) {
 	e.friendPerson = person
@@ -111,7 +111,7 @@ func (e *Engine) may(person, perm, store string) bool {
 // store; writing implies reading.
 func (e *Engine) friendReads(peer, store string) bool {
 	person := e.friendOf(peer)
-	return person != "" && (e.may(person, gatehouse.Read, store) || e.may(person, gatehouse.Write, store))
+	return person != "" && (e.may(person, sporeprint.Read, store) || e.may(person, sporeprint.Write, store))
 }
 
 // friendFrame decides whether a frame from a friend's device is let in.
@@ -123,8 +123,8 @@ func (e *Engine) friendFrame(person string, fr *frame) bool {
 	case "verbs":
 		return false
 	case "index", "rename", "blob", "blobEnd":
-		return e.may(person, gatehouse.Write, fr.Store)
+		return e.may(person, sporeprint.Write, fr.Store)
 	default: // digest, pull, want, wantErr, read
-		return e.may(person, gatehouse.Read, fr.Store) || e.may(person, gatehouse.Write, fr.Store)
+		return e.may(person, sporeprint.Read, fr.Store) || e.may(person, sporeprint.Write, fr.Store)
 	}
 }

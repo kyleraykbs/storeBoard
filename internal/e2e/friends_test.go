@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// fakeAgent answers a GateHouse agent's "verify" and "check" from tables
+// fakeAgent answers a Sporeprint agent's "verify" and "check" from tables
 // the test changes as it goes.
 type fakeAgent struct {
 	mu     sync.Mutex
@@ -74,9 +74,9 @@ func (a *fakeAgent) set(person, permAtStore string, allowed bool) {
 	a.grants[person][permAtStore] = allowed
 }
 
-// fakeGateHouse is the friend's grid's GateHouse /token: any refresh token
+// fakeSporeprint is the friend's grid's Sporeprint /token: any refresh token
 // gets the access token it maps to.
-func fakeGateHouse(t *testing.T, access string) *httptest.Server {
+func fakeSporeprint(t *testing.T, access string) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		if r.URL.Path != "/token" || r.PostForm.Get("grant_type") != "refresh_token" || r.PostForm.Get("client_id") != "storeboard" {
@@ -130,7 +130,7 @@ func newPeer(t *testing.T, dir, name string) *peer {
 }
 
 // TestFriendSyncsOnlyWhatTheyAreGiven: a friend's device, not declared
-// anywhere on the host, signs in with GateHouse and gets exactly the
+// anywhere on the host, signs in with Sporeprint and gets exactly the
 // stores its person may read, changes exactly those it may write, and
 // loses a store the moment the grant is taken back.
 func TestFriendSyncsOnlyWhatTheyAreGiven(t *testing.T) {
@@ -154,22 +154,22 @@ func TestFriendSyncsOnlyWhatTheyAreGiven(t *testing.T) {
 		"stores":  stores,
 		"friends": map[string]any{"listen": []string{friendsEP}},
 	})
-	startWith(t, daemon, host, "STOREBOARD_GATEHOUSE_SOCKET="+filepath.Join(sock, "agent.sock"))
+	startWith(t, daemon, host, "STOREBOARD_SPOREPRINT_SOCKET="+filepath.Join(sock, "agent.sock"))
 
-	gh := fakeGateHouse(t, "lain-token")
+	gh := fakeSporeprint(t, "lain-token")
 	device := func(name, access string) *peer {
 		p := newPeer(t, dir, name)
 		creds := filepath.Join(dir, name, "signin.json")
 		g := gh
 		if access != "lain-token" {
-			g = fakeGateHouse(t, access)
+			g = fakeSporeprint(t, access)
 		}
-		b, _ := json.Marshal(map[string]string{"gatehouse": g.URL, "refresh_token": "r1"})
+		b, _ := json.Marshal(map[string]string{"sporeprint": g.URL, "refresh_token": "r1"})
 		os.WriteFile(creds, b, 0o600)
 		writeDoc(t, p, map[string]any{
 			"peers": map[string]any{
 				name:      map[string]any{"endpoints": []string{lainEP}},
-				"amanita": map[string]any{"endpoints": []string{friendsEP}, "signIn": map[string]string{"gatehouse": g.URL, "credentials": creds}},
+				"amanita": map[string]any{"endpoints": []string{friendsEP}, "signIn": map[string]string{"sporeprint": g.URL, "credentials": creds}},
 			},
 			"groups": map[string]any{"g": map[string]any{"peers": []string{name, "amanita"}}},
 			"stores": stores,
@@ -223,7 +223,7 @@ func TestFriendSyncsOnlyWhatTheyAreGiven(t *testing.T) {
 		t.Fatal("Photos kept flowing after the grant was taken back")
 	}
 
-	// A device whose sign-in GateHouse refuses, and one that claims to be
+	// A device whose sign-in Sporeprint refuses, and one that claims to be
 	// someone else's, are never peers.
 	stop(lain)
 	device("lain.phone", "forged-token")

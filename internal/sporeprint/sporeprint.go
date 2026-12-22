@@ -1,9 +1,9 @@
-// Package gatehouse asks the grid's GateHouse agent, on this machine, whether
-// a person may do something to a store (GateHouse INTEGRATIONS.md). The
+// Package sporeprint asks the grid's Sporeprint agent, on this machine, whether
+// a person may do something to a store (Sporeprint INTEGRATIONS.md). The
 // agent answers from its own copy, so this works offline. Any failure (no
-// agent, no answer, a uid that is no GateHouse account) is a no: the
+// agent, no answer, a uid that is no Sporeprint account) is a no: the
 // caller's own checks (root, the store's owner) are unchanged.
-package gatehouse
+package sporeprint
 
 import (
 	"bufio"
@@ -26,10 +26,10 @@ const (
 
 // Socket is the agent's socket.
 func Socket() string {
-	if s := os.Getenv("STOREBOARD_GATEHOUSE_SOCKET"); s != "" {
+	if s := os.Getenv("STOREBOARD_SPOREPRINT_SOCKET"); s != "" {
 		return s
 	}
-	return "/run/gatehouse/gatehouse.sock"
+	return "/run/sporeprint/sporeprint.sock"
 }
 
 // Checker answers whether uid may do perm to store.
@@ -46,7 +46,7 @@ func Agent(socket string) Checker {
 	}
 }
 
-// People is Agent for a person by GateHouse name rather than a local uid:
+// People is Agent for a person by Sporeprint name rather than a local uid:
 // the person behind a friend's device.
 func People(socket string) func(person, perm, store string) bool {
 	return func(person, perm, store string) bool { return ask(socket, person, perm, store) }
@@ -70,7 +70,7 @@ func Verifier(socket string) func(token string) (string, error) {
 	}
 }
 
-// Service is storeboard's name in GateHouse: its tokens' audience and its
+// Service is storeboard's name in Sporeprint: its tokens' audience and its
 // client id.
 const Service = "storeboard"
 
@@ -85,17 +85,17 @@ func ask(socket, name, perm, store string) bool {
 func call(socket, method string, params, result any) error {
 	c, err := net.DialTimeout("unix", socket, 2*time.Second)
 	if err != nil {
-		return fmt.Errorf("GateHouse agent: %w", err)
+		return fmt.Errorf("Sporeprint agent: %w", err)
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(3 * time.Second))
 	req, _ := json.Marshal(map[string]any{"id": 1, "method": method, "params": params})
 	if _, err := c.Write(append(req, '\n')); err != nil {
-		return fmt.Errorf("GateHouse agent: %w", err)
+		return fmt.Errorf("Sporeprint agent: %w", err)
 	}
 	line, err := bufio.NewReader(c).ReadBytes('\n')
 	if err != nil {
-		return fmt.Errorf("GateHouse agent: %w", err)
+		return fmt.Errorf("Sporeprint agent: %w", err)
 	}
 	var resp struct {
 		Result json.RawMessage `json:"result"`
@@ -105,7 +105,7 @@ func call(socket, method string, params, result any) error {
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(line, &resp); err != nil {
-		return fmt.Errorf("GateHouse agent: %w", err)
+		return fmt.Errorf("Sporeprint agent: %w", err)
 	}
 	if resp.Error != nil {
 		return errors.New(resp.Error.Message)

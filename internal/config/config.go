@@ -71,21 +71,21 @@ func normalSync(s string) string {
 type Peer struct {
 	Endpoints []string `json:"endpoints"`
 	// SignIn marks a peer of another grid, whose owner shares stores with
-	// this machine's person: the hello carries a GateHouse token for it,
+	// this machine's person: the hello carries a Sporeprint token for it,
 	// from a sign-in kept in Credentials (`storeboard login`).
 	SignIn *SignIn `json:"signIn,omitempty"`
 }
 
 // SignIn is where to sign in for a peer of another grid.
 type SignIn struct {
-	// GateHouse is that grid's GateHouse, as this machine reaches it
+	// Sporeprint is that grid's Sporeprint, as this machine reaches it
 	// (http://amanita.friends:4849).
-	GateHouse string `json:"gatehouse"`
+	Sporeprint string `json:"sporeprint"`
 	// Credentials is the file `storeboard login` keeps the sign-in in.
 	Credentials string `json:"credentials"`
 }
 
-// Friends lets people of this grid's GateHouse sync, from their own
+// Friends lets people of this grid's Sporeprint sync, from their own
 // devices, the stores they are given (storeboard.read, storeboard.write):
 // devices that are not declared peers, and know of no store they may not
 // read.
@@ -93,9 +93,9 @@ type Friends struct {
 	// Listen is where their devices connect: only friends, never a
 	// declared peer, are accepted here.
 	Listen []string `json:"listen"`
-	// GateHouse is this grid's GateHouse as people reach it, for
+	// Sporeprint is this grid's Sporeprint as people reach it, for
 	// `storeboard share`.
-	GateHouse string `json:"gatehouse,omitempty"`
+	Sporeprint string `json:"sporeprint,omitempty"`
 }
 
 // Group is a set of peers that share stores. Every group must include this
@@ -736,8 +736,8 @@ func (c *Config) Validate() error {
 			if name == c.Peer {
 				return fmt.Errorf("peer %q: signIn is for peers of another grid, not this machine", name)
 			}
-			if !strings.HasPrefix(si.GateHouse, "http://") && !strings.HasPrefix(si.GateHouse, "https://") {
-				return fmt.Errorf("peer %q signIn.gatehouse %q: an http(s) address", name, si.GateHouse)
+			if !strings.HasPrefix(si.Sporeprint, "http://") && !strings.HasPrefix(si.Sporeprint, "https://") {
+				return fmt.Errorf("peer %q signIn.sporeprint %q: an http(s) address", name, si.Sporeprint)
 			}
 			if !filepath.IsAbs(si.Credentials) {
 				return fmt.Errorf("peer %q signIn.credentials %q: path must be absolute", name, si.Credentials)

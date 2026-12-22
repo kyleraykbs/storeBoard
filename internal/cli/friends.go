@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"codeberg.org/kyleraykbs/storeboard/internal/config"
-	"codeberg.org/kyleraykbs/storeboard/internal/gatehouse"
+	"codeberg.org/kyleraykbs/storeboard/internal/sporeprint"
 )
 
 // openBrowser shows the sign-in address, and opens it where there is a
@@ -52,19 +52,19 @@ func loginCmd(ctx context.Context, configPath string, args []string, stdout, std
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	who, err := gatehouse.Login(ctx, p.SignIn.GateHouse, p.SignIn.Credentials, openBrowser(stderr))
+	who, err := sporeprint.Login(ctx, p.SignIn.Sporeprint, p.SignIn.Credentials, openBrowser(stderr))
 	if err != nil {
 		if os.IsPermission(err) {
 			return fmt.Errorf("login: %w (the daemon's sign-ins are root's: run it with sudo)", err)
 		}
 		return fmt.Errorf("login: %w", err)
 	}
-	fmt.Fprintf(stdout, "signed in to %s as %s; %s connects with it from now on\n", p.SignIn.GateHouse, who, positional[0])
+	fmt.Fprintf(stdout, "signed in to %s as %s; %s connects with it from now on\n", p.SignIn.Sporeprint, who, positional[0])
 	return nil
 }
 
 // shareCmd lets a person sync one store from their own devices, or stops
-// it: GateHouse makes the grant on behalf of whoever runs this, who must
+// it: Sporeprint makes the grant on behalf of whoever runs this, who must
 // manage the store (storeboard.manage on it).
 func shareCmd(ctx context.Context, configPath string, args []string, stdout, stderr io.Writer) error {
 	var write, revoke bool
@@ -79,27 +79,27 @@ func shareCmd(ctx context.Context, configPath string, args []string, stdout, std
 			rest = append(rest, a)
 		}
 	}
-	_, positional, values, err := splitFlags(rest, "share <store> <person>", []string{"--gatehouse"}, stderr)
+	_, positional, values, err := splitFlags(rest, "share <store> <person>", []string{"--sporeprint"}, stderr)
 	if err != nil {
 		return err
 	}
 	if len(positional) != 2 {
-		fmt.Fprintln(stderr, "storeboard: usage: storeboard share <store> <person> [--write] [--revoke] [--gatehouse URL]")
+		fmt.Fprintln(stderr, "storeboard: usage: storeboard share <store> <person> [--write] [--revoke] [--sporeprint URL]")
 		return ErrHandled
 	}
 	store, person := positional[0], positional[1]
-	gh := values["--gatehouse"]
+	gh := values["--sporeprint"]
 	if gh == "" {
 		cfg, err := config.Load(config.ResolvePath(configPath))
 		if err != nil {
 			return err
 		}
 		if cfg.Friends != nil {
-			gh = cfg.Friends.GateHouse
+			gh = cfg.Friends.Sporeprint
 		}
 	}
 	if gh == "" {
-		fmt.Fprintln(stderr, "storeboard: which GateHouse? none in the config (friends.gatehouse); give --gatehouse URL")
+		fmt.Fprintln(stderr, "storeboard: which Sporeprint? none in the config (friends.sporeprint); give --sporeprint URL")
 		return ErrHandled
 	}
 	state := os.Getenv("XDG_STATE_HOME")
@@ -107,24 +107,24 @@ func shareCmd(ctx context.Context, configPath string, args []string, stdout, std
 		home, _ := os.UserHomeDir()
 		state = filepath.Join(home, ".local", "state")
 	}
-	creds := filepath.Join(state, "storeboard", "gatehouse-signin.json")
-	var tokens gatehouse.Tokens
+	creds := filepath.Join(state, "storeboard", "sporeprint-signin.json")
+	var tokens sporeprint.Tokens
 	tok, err := tokens.Token(creds)
 	if err != nil {
 		lctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
-		if _, err := gatehouse.Login(lctx, gh, creds, openBrowser(stderr)); err != nil {
+		if _, err := sporeprint.Login(lctx, gh, creds, openBrowser(stderr)); err != nil {
 			return fmt.Errorf("sign in: %w", err)
 		}
 		if tok, err = tokens.Token(creds); err != nil {
 			return fmt.Errorf("sign in: %w", err)
 		}
 	}
-	perm := gatehouse.Read
+	perm := sporeprint.Read
 	if write {
-		perm = gatehouse.Write
+		perm = sporeprint.Write
 	}
-	body, _ := json.Marshal(map[string]any{"service": gatehouse.Service, "user": person, "permission": perm, "scope": store, "revoke": revoke})
+	body, _ := json.Marshal(map[string]any{"service": sporeprint.Service, "user": person, "permission": perm, "scope": store, "revoke": revoke})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(gh, "/")+"/v1/share", bytes.NewReader(body))
 	if err != nil {
 		return err

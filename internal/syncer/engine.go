@@ -23,8 +23,8 @@ import (
 	"time"
 
 	"codeberg.org/kyleraykbs/storeboard/internal/config"
-	"codeberg.org/kyleraykbs/storeboard/internal/gatehouse"
 	"codeberg.org/kyleraykbs/storeboard/internal/ignore"
+	"codeberg.org/kyleraykbs/storeboard/internal/sporeprint"
 	"codeberg.org/kyleraykbs/storeboard/internal/store"
 	"codeberg.org/kyleraykbs/storeboard/internal/streamfs"
 	"codeberg.org/kyleraykbs/storeboard/internal/transport"
@@ -270,9 +270,9 @@ type Engine struct {
 	verified    map[string]verifiedFile
 	fullSent    map[string]fullIndexMark
 	sx          streamExtra // stream.go: open write handles, read bookkeeping
-	// grants answers whether a person GateHouse knows may act on a store
+	// grants answers whether a person Sporeprint knows may act on a store
 	// beyond its Linux owner (the acting verbs); nil grants nothing.
-	grants gatehouse.Checker
+	grants sporeprint.Checker
 	// Friends' devices (friends.go).
 	friends        friendState
 	friendPerson   func(peer string) string
@@ -647,7 +647,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Engine, error) {
 
 	e := &Engine{
 		cache:       streamfs.NewCache(cacheMax, cacheIdle),
-		grants:      gatehouse.Agent(gatehouse.Socket()),
+		grants:      sporeprint.Agent(sporeprint.Socket()),
 		cfg:         cfg,
 		logger:      logger,
 		dataDir:     cfg.DataDir,
@@ -1235,7 +1235,7 @@ func (e *Engine) sendListFor(fs *StoreState) []transport.Sender {
 		}
 	}
 	e.mu.Unlock()
-	// GateHouse is asked outside the engine's lock.
+	// Sporeprint is asked outside the engine's lock.
 	for peer, s := range friends {
 		if e.friendReads(peer, fs.name) {
 			out = append(out, s)

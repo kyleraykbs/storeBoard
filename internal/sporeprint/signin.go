@@ -1,6 +1,6 @@
-package gatehouse
+package sporeprint
 
-// Signing in to another grid's GateHouse, for a device of a person that
+// Signing in to another grid's Sporeprint, for a device of a person that
 // grid knows (a friend of its owner): `storeboard login` does it once in the
 // browser and keeps the refresh token; the daemon turns it into an access
 // token for each connection it makes there, and keeps the newest refresh
@@ -27,9 +27,26 @@ import (
 
 // Credentials is what a sign-in keeps on disk.
 type Credentials struct {
-	GateHouse    string `json:"gatehouse"`
+	Sporeprint   string `json:"sporeprint"`
 	Person       string `json:"person,omitempty"`
 	RefreshToken string `json:"refresh_token"`
+}
+
+// UnmarshalJSON also reads a sign-in kept when Sporeprint was called
+// GateHouse, so nobody has to sign in again; the next renewal rewrites it.
+func (c *Credentials) UnmarshalJSON(b []byte) error {
+	type plain Credentials
+	v := struct {
+		*plain
+		Old string `json:"gatehouse"`
+	}{plain: (*plain)(c)}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	if c.Sporeprint == "" {
+		c.Sporeprint = v.Old
+	}
+	return nil
 }
 
 type tokenResponse struct {
@@ -42,23 +59,23 @@ type tokenResponse struct {
 
 var httpClient = &http.Client{Timeout: 15 * time.Second}
 
-func postToken(gatehouse string, form url.Values) (*tokenResponse, error) {
+func postToken(sporeprint string, form url.Values) (*tokenResponse, error) {
 	form.Set("client_id", Service)
-	resp, err := httpClient.PostForm(strings.TrimSuffix(gatehouse, "/")+"/token", form)
+	resp, err := httpClient.PostForm(strings.TrimSuffix(sporeprint, "/")+"/token", form)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	var out tokenResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, fmt.Errorf("GateHouse answered %s", resp.Status)
+		return nil, fmt.Errorf("Sporeprint answered %s", resp.Status)
 	}
 	if resp.StatusCode != http.StatusOK || out.AccessToken == "" {
 		msg := out.Error
 		if out.Description != "" {
 			msg += ": " + out.Description
 		}
-		return nil, fmt.Errorf("GateHouse refused: %s", msg)
+		return nil, fmt.Errorf("Sporeprint refused: %s", msg)
 	}
 	return &out, nil
 }
@@ -80,7 +97,7 @@ func writeCredentials(path string, c Credentials) error {
 
 // Login signs a person in through the browser: open is given the address
 // to show them (and may open a browser). It returns who signed in.
-func Login(ctx context.Context, gatehouse, credentials string, open func(string)) (string, error) {
+func Login(ctx context.Context, sporeprint, credentials string, open func(string)) (string, error) {
 	verifier := randomString(32)
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
@@ -104,7 +121,7 @@ func Login(ctx context.Context, gatehouse, credentials string, open func(string)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, "<!doctype html><title>Signed in</title><p>Signed in to %s. You can close this tab.</p>", html.EscapeString(gatehouse))
+		fmt.Fprintf(w, "<!doctype html><title>Signed in</title><p>Signed in to %s. You can close this tab.</p>", html.EscapeString(sporeprint))
 		select {
 		case got <- q:
 		default:
@@ -115,7 +132,7 @@ func Login(ctx context.Context, gatehouse, credentials string, open func(string)
 
 	q := url.Values{"client_id": {Service}, "redirect_uri": {redirect}, "state": {state},
 		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "response_type": {"code"}}
-	open(strings.TrimSuffix(gatehouse, "/") + "/authorize?" + q.Encode())
+	open(strings.TrimSuffix(sporeprint, "/") + "/authorize?" + q.Encode())
 
 	var back url.Values
 	select {
@@ -125,14 +142,14 @@ func Login(ctx context.Context, gatehouse, credentials string, open func(string)
 	}
 	code := back.Get("code")
 	if code == "" {
-		return "", errors.New("GateHouse sent no code back")
+		return "", errors.New("Sporeprint sent no code back")
 	}
-	tok, err := postToken(gatehouse, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {verifier}, "redirect_uri": {redirect}})
+	tok, err := postToken(sporeprint, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {verifier}, "redirect_uri": {redirect}})
 	if err != nil {
 		return "", err
 	}
 	person := claimName(tok.AccessToken)
-	if err := writeCredentials(credentials, Credentials{GateHouse: gatehouse, Person: person, RefreshToken: tok.RefreshToken}); err != nil {
+	if err := writeCredentials(credentials, Credentials{Sporeprint: sporeprint, Person: person, RefreshToken: tok.RefreshToken}); err != nil {
 		return "", err
 	}
 	return person, nil
@@ -192,7 +209,7 @@ func (t *Tokens) Token(credentials string) (string, error) {
 	if err := json.Unmarshal(b, &cr); err != nil {
 		return "", fmt.Errorf("%s: %w", credentials, err)
 	}
-	tok, err := postToken(cr.GateHouse, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {cr.RefreshToken}})
+	tok, err := postToken(cr.Sporeprint, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {cr.RefreshToken}})
 	if err != nil {
 		return "", err
 	}

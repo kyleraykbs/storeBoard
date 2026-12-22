@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"codeberg.org/kyleraykbs/storeboard/internal/gatehouse"
+	"codeberg.org/kyleraykbs/storeboard/internal/sporeprint"
 	"codeberg.org/kyleraykbs/storeboard/internal/store"
 	"codeberg.org/kyleraykbs/storeboard/pkg/api"
 )
@@ -258,7 +258,7 @@ func (e *Engine) Restore(name string, uid int, path, blob string, at time.Time, 
 	if !validRel(path) {
 		return api.RestoreResult{}, fmt.Errorf("unsafe path %q", path)
 	}
-	if err := e.checkOwner(fs, uid, gatehouse.Write, "restore from"); err != nil {
+	if err := e.checkOwner(fs, uid, sporeprint.Write, "restore from"); err != nil {
 		return api.RestoreResult{}, err
 	}
 	if to != "" {
@@ -518,7 +518,7 @@ func (e *Engine) CheckOwner(name string, uid int, grant, what string) error {
 }
 
 // checkOwner is the authorization shared by the acting verbs: root, the
-// store's owner, or a person GateHouse grants `grant` on this store.
+// store's owner, or a person Sporeprint grants `grant` on this store.
 func (e *Engine) checkOwner(fs *StoreState, uid int, grant, what string) error {
 	fs.scanMu.Lock()
 	perm := e.resolvePerms(fs)
@@ -530,10 +530,10 @@ func (e *Engine) checkOwner(fs *StoreState, uid int, grant, what string) error {
 	if perm.uid > 0 {
 		owner = fmt.Sprintf("uid %d", perm.uid)
 	}
-	return fmt.Errorf("store %q belongs to %s: run %s as that user, or as root, or hold %s@%s in GateHouse", fs.name, owner, what, grant, fs.name)
+	return fmt.Errorf("store %q belongs to %s: run %s as that user, or as root, or hold %s@%s in Sporeprint", fs.name, owner, what, grant, fs.name)
 }
 
-// granted asks GateHouse; without it, nobody is granted anything.
+// granted asks Sporeprint; without it, nobody is granted anything.
 func (e *Engine) granted(uid int, perm, store string) bool {
 	return uid > 0 && e.grants != nil && e.grants(uid, perm, store)
 }

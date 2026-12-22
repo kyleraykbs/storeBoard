@@ -63,7 +63,7 @@ type hello struct {
 	// Features names optional protocol the sender understands; frames only
 	// a newer peer handles are sent to peers that list them.
 	Features []string `json:"features,omitempty"`
-	// Token is a GateHouse access token (for service "storeboard"), sent by
+	// Token is a Sporeprint access token (for service "storeboard"), sent by
 	// a friend's device to a machine of another grid: there it is not a
 	// declared peer, and the token says whose device it is.
 	Token string `json:"token,omitempty"`
@@ -98,7 +98,7 @@ type FeatureSender interface {
 // link dies, waking the dial loop without polling.
 type peerState struct {
 	name string
-	// person is set for a friend's device: the GateHouse account its token
+	// person is set for a friend's device: the Sporeprint account its token
 	// named. It is never a declared peer.
 	person    string
 	endps     []string // dial targets, from the peer's registry entry
@@ -531,7 +531,7 @@ func (m *Manager) runListeners(ctx context.Context) {
 	}
 }
 
-// Person names the GateHouse account a friend's device signed in as; empty
+// Person names the Sporeprint account a friend's device signed in as; empty
 // for a declared peer.
 func (m *Manager) Person(peer string) string {
 	m.mu.Lock()
@@ -776,7 +776,7 @@ func (m *Manager) noteDialFailure(p *peerState, ep string, err error) {
 // otherwise be lost when the serving loop builds its own reader.
 //
 // On a friends listener (friend) the other side is a friend's device: it
-// must send a GateHouse token, which names its person, and a name of its
+// must send a Sporeprint token, which names its person, and a name of its
 // own under that person (lain, or lain.laptop) that no declared peer has.
 func (m *Manager) handshake(c net.Conn, token string, friend bool) (hello, *bufio.Reader, error) {
 	var got hello

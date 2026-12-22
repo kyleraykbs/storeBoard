@@ -65,10 +65,10 @@ rec {
             type = lib.types.nullOr (
               lib.types.submodule {
                 options = {
-                  gatehouse = lib.mkOption {
+                  sporeprint = lib.mkOption {
                     type = lib.types.str;
                     example = "http://amanita.friends:4849";
-                    description = "That grid's GateHouse, as this machine reaches it.";
+                    description = "That grid's Sporeprint, as this machine reaches it.";
                   };
                   credentials = lib.mkOption {
                     type = lib.types.str;
@@ -82,7 +82,7 @@ rec {
             description = ''
               The peer belongs to someone else's grid, whose owner shares
               stores with this machine's person: connect to it signed in
-              with that grid's GateHouse (`storeboard login <peer>` once).
+              with that grid's Sporeprint (`storeboard login <peer>` once).
             '';
           };
         };
@@ -128,20 +128,20 @@ rec {
             example = [ "[fd00::1]:4243" ];
             description = "Where friends' devices connect (only friends are accepted there).";
           };
-          gatehouse = lib.mkOption {
+          sporeprint = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
             default = null;
-            description = "This grid's GateHouse as people reach it, for `storeboard share`.";
+            description = "This grid's Sporeprint as people reach it, for `storeboard share`.";
           };
         };
       }
     );
     default = null;
     description = ''
-      Let people this grid's GateHouse knows sync, from their own devices,
+      Let people this grid's Sporeprint knows sync, from their own devices,
       the stores they are given (`storeboard share`, or the grants
       storeboard.read and storeboard.write scoped to a store). Needs the
-      GateHouse agent on this machine.
+      Sporeprint agent on this machine.
     '';
   };
 
@@ -448,7 +448,7 @@ rec {
       learn = { subscribe = cfg.learn.subscribe; };
     }
     // lib.optionalAttrs (cfg ? friends && cfg.friends != null) {
-      friends = { listen = cfg.friends.listen; } // lib.optionalAttrs (cfg.friends.gatehouse != null) { gatehouse = cfg.friends.gatehouse; };
+      friends = { listen = cfg.friends.listen; } // lib.optionalAttrs (cfg.friends.sporeprint != null) { sporeprint = cfg.friends.sporeprint; };
     }
     # Both were options the daemon module exposed and this file never wrote,
     # so `backup.enable = true` and per-store permissions silently did

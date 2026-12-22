@@ -81,11 +81,11 @@ one, it changes here first, deliberately, with a decision log entry.
     one only from it. Address discovery (DNS, NAT traversal) may layer on
     top later; declaration stays authoritative, and removing a peer revokes
     it. People are the one exception (decided 2026-11-25): on a `friends`
-    listener, a device that is not declared may connect with a GateHouse
+    listener, a device that is not declared may connect with a Sporeprint
     token for storeboard, checked by the local agent, under a name of its
     person's (`lain` or `lain.<device>`). It sees only the stores its
     person may read (`storeboard.read` or `storeboard.write` on that store)
-    and changes only those it may write; GateHouse is asked again at least
+    and changes only those it may write; Sporeprint is asked again at least
     every 30 s, so a grant taken back stops the next frames. It is never a
     holder of this grid's stores and never runs an acting verb. A friend's
     own daemon declares the host as an ordinary peer with `signIn`.
@@ -274,7 +274,7 @@ Holders are declared on a group (`holders`) or a store (its own list wins).
   `send`, `backup restore`, and the `backup list` read (socket peer
   credentials, root or the store's owner, refusal when the uid cannot be
   read); `send` sources and `restore --to` targets are checked against the
-  caller's uid too. Where the grid's GateHouse agent runs, a person it grants
+  caller's uid too. Where the grid's Sporeprint agent runs, a person it grants
   `storeboard.read@<store>` (versions), `storeboard.write@<store>` (send,
   restore) or `storeboard.manage@<store>` (cleanup, takeover) may act too;
   no agent or no answer grants nothing. Everything else on the socket is

@@ -1,4 +1,4 @@
-package gatehouse
+package sporeprint
 
 import (
 	"bufio"

@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"codeberg.org/kyleraykbs/storeboard/internal/config"
-	"codeberg.org/kyleraykbs/storeboard/internal/gatehouse"
+	"codeberg.org/kyleraykbs/storeboard/internal/sporeprint"
 	"codeberg.org/kyleraykbs/storeboard/internal/statelock"
 	"codeberg.org/kyleraykbs/storeboard/internal/syncer"
 	"codeberg.org/kyleraykbs/storeboard/internal/transport"
@@ -163,14 +163,14 @@ func New(cfg *config.Config, logger *slog.Logger) (*Server, error) {
 	// Offers that change what this machine carries rebuild it, as a request
 	// does.
 	engine.SetLearnedChanged(func() { s.restartOnce.Do(func() { close(s.restart) }) })
-	// Friends' devices, checked by the local GateHouse agent (DESIGN 12).
+	// Friends' devices, checked by the local Sporeprint agent (DESIGN 12).
 	if cfg.Friends != nil {
-		sock := gatehouse.Socket()
-		s.transport.Friends = gatehouse.Verifier(sock)
-		engine.SetFriends(s.transport.Person, gatehouse.People(sock))
+		sock := sporeprint.Socket()
+		s.transport.Friends = sporeprint.Verifier(sock)
+		engine.SetFriends(s.transport.Person, sporeprint.People(sock))
 	}
 	// Peers of another grid: this device signs in there (storeboard login).
-	tokens := &gatehouse.Tokens{}
+	tokens := &sporeprint.Tokens{}
 	s.transport.SignIn = func(peer string) (string, error) {
 		p, ok := cfg.Peers[peer]
 		if !ok || p.SignIn == nil {
@@ -461,7 +461,7 @@ func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request, name str
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "cannot determine the requesting user"})
 		return
 	}
-	if err := s.engine.CheckOwner(name, uid, gatehouse.Read, "list the versions of"); err != nil {
+	if err := s.engine.CheckOwner(name, uid, sporeprint.Read, "list the versions of"); err != nil {
 		code := http.StatusForbidden
 		if strings.HasPrefix(err.Error(), "unknown store") {
 			code = http.StatusNotFound

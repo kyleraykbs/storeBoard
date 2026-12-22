@@ -623,3 +623,14 @@
   ever recorded it: the old bytes are gone before the scanner sees the change.
 - **Reversible:** yes - `keepMask` and the two apply paths.
 
+
+## 2026-12-22 — GateHouse is called Sporeprint
+
+- **Decision (author's call):** the accounts service is renamed, and everything here that
+  named it: the config keys (`signIn.sporeprint`, `friends.sporeprint`), the
+  `--sporeprint` flag, `STOREBOARD_SPOREPRINT_SOCKET` and the agent's socket
+  (`/run/sporeprint/sporeprint.sock`). The config is strict, so the old keys are errors.
+- **Kept:** a sign-in saved under the old name is still read, and rewritten under the new
+  one at its next renewal: nobody signs in again. Earlier entries keep the old name.
+- **Deploys together** with Sporeprint: an older storeboard looks for the old socket, and
+  finding none allows owners and root only.
