@@ -220,6 +220,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/v1/stores/", s.handleStore)
 	mux.HandleFunc("/v1/offers", s.handleOffers)
 	mux.HandleFunc("/v1/subscribe", s.handleSubscribe)
+	mux.HandleFunc("/v1/byhand", s.handleByHand)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such endpoint"})
 	})
@@ -309,6 +310,9 @@ func (s *Server) handleCleanup(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		hidden := s.hiddenFrom(r)
+		st.Stores = slices.DeleteFunc(st.Stores, func(c api.CleanupStoreStatus) bool { return hidden(c.Store) })
+		st.Orphans = slices.DeleteFunc(st.Orphans, func(c api.CleanupOrphanStatus) bool { return hidden(c.Store) })
 		writeJSON(w, http.StatusOK, st)
 		return
 	}

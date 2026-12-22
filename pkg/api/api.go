@@ -20,6 +20,9 @@ const Version = 2
 type Peer struct {
 	Name      string   `json:"name"`
 	Endpoints []string `json:"endpoints"`
+	// Source is where it comes from: "config" (this machine's config, which
+	// wins), "by hand" (added here by root), "requested" or "learned".
+	Source string `json:"source,omitempty"`
 }
 
 // Group is a set of peers that share stores. Stores lists the ids this
@@ -28,6 +31,9 @@ type Group struct {
 	Name   string   `json:"name"`
 	Peers  []string `json:"peers"`
 	Stores []string `json:"stores"`
+	// Holders keep every store of the group in full.
+	Holders []string `json:"holders,omitempty"`
+	Source  string   `json:"source,omitempty"` // as Peer.Source
 }
 
 // Store is one store as this machine sees it. Root is the canonical
@@ -53,6 +59,17 @@ type Store struct {
 	// LearnedFrom is set for a store this machine carries because peers
 	// offered it (DESIGN: learned stores): the peers that did.
 	LearnedFrom []string `json:"learnedFrom,omitempty"`
+	Source      string   `json:"source,omitempty"` // as Peer.Source
+}
+
+// ByHand is what root added on this machine at runtime (GET /v1/byhand).
+type ByHand struct {
+	// People is the group people's own stores sync in, and PeopleSource
+	// whether the config or a person here chose it; both empty when off.
+	People       string `json:"people,omitempty"`
+	PeopleSource string `json:"peopleSource,omitempty"`
+	// Left says what was added but is not in force, and why.
+	Left map[string]string `json:"left"`
 }
 
 // Offered is a store peers offered this machine (GET /v1/offers).

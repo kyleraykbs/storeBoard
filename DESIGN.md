@@ -76,9 +76,10 @@ one, it changes here first, deliberately, with a decision log entry.
     caller's to name: `send` reads only a regular file the caller owns, and
     copies it; `restore --to` writes only into an existing directory the
     caller owns, and is never forwarded to a holder.
-12. Machines are declared, never invented: the config (Nix-generated) is
-    the authoritative list of this grid's machines, and the daemon learns
-    one only from it. Address discovery (DNS, NAT traversal) may layer on
+12. Machines are named by a person, never invented: by the config
+    (Nix-generated), which is authoritative, or by root on this machine
+    (by hand, below; decided 2026-12-22). The daemon never learns one from
+    another machine. Address discovery (DNS, NAT traversal) may layer on
     top later; declaration stays authoritative, and removing a peer revokes
     it. People are the one exception (decided 2026-11-25): on a `friends`
     listener, a device that is not declared may connect with a Sporeprint
@@ -240,6 +241,25 @@ be told the tree by its config: its peers tell it.
   the daemon, as a request does. Unsubscribing deletes nothing (invariant
   1): the files stay where they are.
 
+### By hand (decided 2026-12-22)
+
+A machine whose config does not declare something can be given it at runtime:
+machines, groups, stores, and the group people's stores sync in
+(`<dataDir>/byhand.json`; `storeboard machine|group|store add`, `POST
+/v1/byhand`, root only, since it says who this machine syncs with).
+
+- **The config wins, name by name.** What it declares cannot be changed or
+  added to by hand, only beside it. A name it takes over later stops the one
+  made by hand, and only that one; `GET /v1/byhand` says what is left out and
+  why. One exception fills a gap: this machine's own addresses, when the config
+  gives none.
+- **Checked as the config is:** a change is kept only if the config with it
+  would pass `config check`.
+- **Each machine is told for itself.** Nothing made by hand spreads as such;
+  stores reach other machines as offers, as they always did.
+- **Removing deletes nothing** (invariant 1).
+- Every machine, group and store in the status says its `source`.
+
 ### People's stores (decided 2026-12-22)
 
 A program running as a person's Linux account may ask for that person's store
@@ -255,7 +275,7 @@ declared group they sync in: a program still never picks peers.
   account) seals it: root, 0700, never the surrounding directory's owner.
 - **`learn.subscribe` does not cover them.** They come to a machine when their
   person uses them there; holders keep them whatever else is chosen.
-- **They are not announced.** Status, space, doctor, offers and scan leave out
+- **They are not announced.** Status, space, doctor, cleanup, offers and scan leave out
   another person's stores, except for root and whoever holds `storeboard.read`
   on them. The space total still counts them.
 - **Refused, not half-made:** a root inside someone else's home, which the

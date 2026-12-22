@@ -445,6 +445,11 @@ type Config struct {
 	// mode the daemon gives the store's entries.
 	Permissions map[string]Permissions `json:"permissions,omitempty"`
 
+	// ByHand marks what WithByHand merged in, as "kind name", and Base is the
+	// config without it. Neither is read from the config file.
+	ByHand map[string]bool `json:"-"`
+	Base   *Config         `json:"-"`
+
 	// RequestedBy names, for stores merged from runtime requests
 	// (WithRequested), who asked. It is never read from the config file.
 	RequestedBy map[string]string `json:"-"`
@@ -1084,7 +1089,7 @@ func (c *Config) PeerList() []api.Peer {
 		if eps == nil {
 			eps = []string{}
 		}
-		out = append(out, api.Peer{Name: name, Endpoints: eps})
+		out = append(out, api.Peer{Name: name, Endpoints: eps, Source: c.SourceOf(KindMachine, name)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -1107,7 +1112,7 @@ func (c *Config) GroupList() []api.Group {
 		if peers == nil {
 			peers = []string{}
 		}
-		out = append(out, api.Group{Name: name, Peers: peers, Stores: stores})
+		out = append(out, api.Group{Name: name, Peers: peers, Stores: stores, Holders: g.Holders, Source: c.SourceOf(KindGroup, name)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -1132,6 +1137,7 @@ func (c *Config) Stores() []api.Store {
 			RequestedBy: c.RequestedBy[v.ID],
 			Holders:     v.Holders,
 			LearnedFrom: c.LearnedFrom[v.ID],
+			Source:      c.SourceOf(KindStore, v.ID),
 		})
 	}
 	return out

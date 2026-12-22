@@ -647,3 +647,14 @@
 - **Not done:** two accounts opening one person's store on the same machine, taking over a
   holder's sealed copy, and roots inside a home for anyone but its owner.
 - **Reversible:** yes - `people = null`; the files stay (invariant 1).
+
+## 2026-12-22 — Machines, groups and stores by hand
+
+- **Decision (author's call):** everything the config declares can also be done at
+  runtime, for PCs that are not declarative; declarative first. This changes invariant 12,
+  which allowed machines only from the config.
+- **Mine:** root only; the config wins name by name and is never extended (a declared
+  group's members stay declared); each addition is validated alone, so one clash with a
+  new config costs one thing instead of all of them.
+- **Fixed on the way:** the cleanup report named other people's own stores to anyone.
+- **Reversible:** yes - delete `byhand.json`; no store's files are touched.

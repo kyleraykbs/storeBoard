@@ -63,7 +63,8 @@ func run() int {
 		stop()
 	}()
 
-	// Each pass is the declared config plus the stores programs requested
+	// Each pass is the declared config plus what root added by hand, the
+	// stores programs requested
 	// and the offered stores this machine subscribes to; a new request or a
 	// change in those ends the pass and the next one carries it.
 	for {
@@ -72,7 +73,16 @@ func run() int {
 			logger.Error("requested stores", "error", err)
 			return 1
 		}
-		cfg, merged := declared.WithRequested(req)
+		added, err := config.LoadByHand(declared.DataDir)
+		if err != nil {
+			logger.Error("added by hand", "error", err)
+			return 1
+		}
+		base, left := declared.WithByHand(added)
+		for what, why := range left {
+			logger.Warn("added by hand, but not in force", "what", what, "why", why)
+		}
+		cfg, merged := base.WithRequested(req)
 		if len(merged) > 0 {
 			logger.Info("carrying requested stores", "stores", merged)
 		}

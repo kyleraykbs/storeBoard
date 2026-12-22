@@ -37,6 +37,15 @@ Commands:
   store takeover <name>
                   turn a declared symlink path that already holds files
                   into a link to the store, keeping and syncing that content
+  machine add <name> [ENDPOINT...] | remove <name>
+  group add <name> --machines A,B [--holders A] | remove <name>
+  store add <name> --group G [--sync local|stream] [--holders A] [--symlink PATH]
+  store remove <name>
+                  machines, groups and stores this machine's config does not
+                  have, added by hand; what the config has wins (root only)
+  people <group>|off
+                  let people's programs keep their own stores, synced in
+                  this group, when the config does not say (root only)
   stores          the stores peers offer this machine, and how it
                   carries each (declared, learned, or not at all)
   subscribe <store> [--sync stream|local|policy]
@@ -118,6 +127,8 @@ func Run(ctx context.Context, args []string, configPath string, stdout, stderr i
 		return subscribeCmd(ctx, configPath, rest, false, stdout, stderr)
 	case "unsubscribe":
 		return subscribeCmd(ctx, configPath, rest, true, stdout, stderr)
+	case config.KindMachine, config.KindGroup, config.KindPeople:
+		return byHandCmd(ctx, configPath, cmd, rest, stdout, stderr)
 	case "store":
 		return storeCmd(ctx, configPath, rest, stdout, stderr)
 	case "backup":
@@ -1108,15 +1119,17 @@ func sendCmd(ctx context.Context, configPath string, args []string, stdout, stde
 // letting the normal scan take it from there.
 func storeCmd(ctx context.Context, configPath string, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		fmt.Fprint(stderr, "storeboard: usage: storeboard store takeover <name> [--json]\n")
+		fmt.Fprint(stderr, "storeboard: usage: storeboard store takeover <name> [--json] (or add, remove: see storeboard help)\n")
 		return ErrHandled
 	}
 	verb, rest := args[0], args[1:]
 	switch verb {
+	case "add", "remove":
+		return byHandCmd(ctx, configPath, config.KindStore, args, stdout, stderr)
 	case "takeover":
 		return storeTakeover(ctx, configPath, rest, stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "storeboard: unknown store command %q\n\nusage: storeboard store takeover <name> [--json]\n", verb)
+		fmt.Fprintf(stderr, "storeboard: unknown store command %q\n\nusage: storeboard store takeover <name> [--json] (or add, remove: see storeboard help)\n", verb)
 		return ErrHandled
 	}
 }
