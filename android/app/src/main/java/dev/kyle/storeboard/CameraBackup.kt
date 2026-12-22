@@ -4,7 +4,9 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.provider.MediaStore
 import java.io.File
@@ -31,6 +33,10 @@ object CameraBackup {
         val since: Long,
         /** Ids sent with DATE_ADDED == since. */
         val doneAtSince: Set<Long>,
+        /** Waits for a network that isn't paid by the byte. */
+        val wifiOnly: Boolean,
+        /** Waits for the charger. */
+        val chargingOnly: Boolean,
     )
 
     /** What the last pass did, for the screen. */
@@ -65,6 +71,8 @@ object CameraBackup {
             folder = p.getString("folder", "") ?: "",
             since = p.getLong("since", 0),
             doneAtSince = (p.getString("done", "") ?: "").split(",").mapNotNull { it.toLongOrNull() }.toSet(),
+            wifiOnly = p.getBoolean("wifi", false),
+            chargingOnly = p.getBoolean("charging", false),
         )
     }
 
@@ -82,6 +90,29 @@ object CameraBackup {
             .apply()
         lastResult = ""
     }
+
+    /** Changes where new photos go; what was sent stays sent. */
+    fun setPlace(ctx: Context, store: String, folder: String) =
+        prefs(ctx).edit().putString("store", store).putString("folder", folder.trim('/')).apply()
+
+    fun setWifiOnly(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("wifi", on).apply()
+
+    fun setChargingOnly(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("charging", on).apply()
+
+    /** What the person's own rules have it wait for now, or "". */
+    fun waitingFor(ctx: Context, s: Settings = settings(ctx)): String {
+        val metered = ctx.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+        val charging = ctx.getSystemService(BatteryManager::class.java).isCharging
+        return when {
+            s.wifiOnly && metered -> "Waiting for Wi-Fi"
+            s.chargingOnly && !charging -> "Waiting for the charger"
+            else -> ""
+        }
+    }
+
+    /** How far the pass under way is: sent and all, or null between passes. */
+    @Volatile var progress: Pair<Int, Int>? = null
+        private set
 
     fun disable(ctx: Context) {
         prefs(ctx).edit().putBoolean("enabled", false).apply()
@@ -149,6 +180,12 @@ object CameraBackup {
             lastResult = "Needs permission to read photos and videos"
             return 0
         }
+        waitingFor(ctx, s).let {
+            if (it.isNotEmpty()) {
+                lastResult = it
+                return 0
+            }
+        }
         val items = try {
             newItems(ctx, s.since).filter { !(it.added == s.since && it.id in s.doneAtSince) }
         } catch (e: Exception) {
@@ -156,12 +193,18 @@ object CameraBackup {
             return 0
         }
         if (items.isEmpty()) {
-            if (lastResult.isEmpty()) lastResult = "Up to date"
+            if (!lastResult.startsWith("Backed up")) lastResult = "Up to date"
             return 0
         }
         val inbox = File(ctx.cacheDir, "camera").apply { mkdirs() }
         var sent = 0
-        for (it in items) {
+        try { for (it in items) {
+            progress = sent to items.size
+            val hold = waitingFor(ctx)
+            if (hold.isNotEmpty()) {
+                lastResult = "$hold, after $sent of ${items.size}"
+                return sent
+            }
             lastResult = "Backing up: ${sent + 1} of ${items.size}"
             // Let the holder catch up before queueing more on the phone.
             val waitUntil = System.currentTimeMillis() + DRAIN_WAIT_MS
@@ -195,6 +238,8 @@ object CameraBackup {
             val done = if (it.added == s.since) s.doneAtSince + it.id else setOf(it.id)
             s = s.copy(since = it.added, doneAtSince = done)
             prefs(ctx).edit().putLong("since", s.since).putString("done", done.joinToString(",")).apply()
+        } } finally {
+            progress = null
         }
         lastResult = "Backed up $sent at ${LocalTime.now().format(clock)}"
         return sent

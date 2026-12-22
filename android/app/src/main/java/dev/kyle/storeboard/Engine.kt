@@ -134,8 +134,25 @@ object Engine {
 
     fun versions(folder: String, path: String): String = engine().versions(folder, path)
 
-    fun restore(folder: String, path: String, blob: String, at: String, to: File): String =
-        engine().restore(folder, path, blob, at, to.absolutePath)
+    /** Puts a recorded version back in its place. */
+    fun restore(folder: String, path: String, blob: String, at: String): String =
+        engine().restore(folder, path, blob, at, "")
+
+    /** Deletes a file, or a folder with what is in it. */
+    fun delete(store: String, path: String) = engine().delete(store, path)
+
+    /** Renames within a store; a taken name throws. */
+    fun move(store: String, from: String, to: String) = engine().move(store, from, to)
+
+    fun makeDir(store: String, path: String) = engine().makeDir(store, path)
+
+    /** The engine's own checks (api.Doctor), or "" while stopped. */
+    fun doctor(): String = daemon?.let { runCatching { it.doctor() }.getOrElse { "" } } ?: ""
+
+    /** Tries the machines that aren't connected; [fresh] when the phone is on another network. */
+    fun redial(fresh: Boolean) {
+        runCatching { daemon?.redial(fresh) }
+    }
 
     /** The children of [dir] in [store] as a JSON array of BrowseEntry. */
     fun browse(store: String, dir: String): String = engine().browse(store, dir)
@@ -198,6 +215,20 @@ object Engine {
             )
             .toString(2)
     }
+
+    /** Takes a peer out of the config. */
+    fun removePeer(context: Context, name: String) {
+        val cfg = JSONObject(configFile(context).readText())
+        cfg.optJSONObject("peers")?.remove(name)
+        configFile(context).writeText(cfg.toString(2))
+    }
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("app", Context.MODE_PRIVATE)
+
+    /** Whether the person has it on: it comes back by itself after a restart. */
+    fun wanted(ctx: Context): Boolean = configured(ctx) && prefs(ctx).getBoolean("on", true)
+
+    fun setWanted(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("on", on).apply()
 
     /** Adds a peer to the config: another machine to sync and learn from. */
     fun addPeer(context: Context, name: String, endpoint: String) {

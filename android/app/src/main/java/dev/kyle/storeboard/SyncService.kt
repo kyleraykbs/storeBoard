@@ -5,10 +5,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -22,9 +27,9 @@ import androidx.core.content.ContextCompat
 /**
  * Keeps the engine alive off-screen. On Android a socket in a background
  * process is killed with the process, and a peer that disappears is not a
- * peer, so the engine runs under a data-sync foreground service — the same
- * arrangement as the network drives' clients, and the one the platform
- * expects for exactly this.
+ * peer, so the engine runs under a foreground service. Not a data-sync one
+ * where there is a choice: Android 15 gives those six hours a day, then
+ * crashes the app, and again each time it tries to come back.
  *
  * The service is the engine's only owner: the UI reads and calls the same
  * in-process object, and nothing else starts or stops it.
@@ -38,10 +43,10 @@ class SyncService : Service() {
             this,
             NOTIFICATION_ID,
             notification(),
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            } else {
-                0
+            when {
+                Build.VERSION.SDK_INT >= 34 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                else -> 0
             },
         )
 
@@ -68,26 +73,62 @@ class SyncService : Service() {
             contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, it)
             contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, it)
         }
-        handler.postDelayed(tick, TICK_MS)
+        handler.postDelayed(tick, FIRST_TICK_MS)
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networks)
+        registerReceiver(charger, IntentFilter(Intent.ACTION_POWER_CONNECTED))
+    }
+
+    /**
+     * Another network: the links on the old one are dead, and machines out of
+     * reach before may be in reach now. Nothing else tries them sooner, so
+     * that the phone can sleep.
+     */
+    private val networks = object : ConnectivityManager.NetworkCallback() {
+        private var last: Network? = null
+        private var over = ""
+
+        override fun onAvailable(network: Network) {
+            if (last != null && last != network) background.execute { Engine.redial(true) }
+            last = network
+        }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            // Under a VPN (TreeNet) the network stays the same one, and what
+            // carries it changes.
+            val now = (0..9).filter { runCatching { caps.hasTransport(it) }.getOrDefault(false) }.joinToString() +
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            if (now == over) return
+            val first = over.isEmpty()
+            over = now
+            if (!first) background.execute { Engine.redial(false) }
+            handler.removeCallbacks(backupSoon)
+            handler.postDelayed(backupSoon, 5_000)
+        }
+    }
+
+    private val charger = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            handler.removeCallbacks(backupSoon)
+            handler.postDelayed(backupSoon, 5_000)
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var observer: ContentObserver? = null
-    private var ticks = 0
     private val background = Executors.newSingleThreadExecutor()
 
     private val backupSoon = Runnable { background.execute { CameraBackup.run(applicationContext) } }
 
     /**
-     * Every few seconds: the engine asks to start again when the stores to
-     * carry changed (a subscription, or a peer's offer under the policy);
-     * every few minutes, camera backup looks for anything it missed.
+     * Every few minutes, while the phone is awake anyway: the engine may ask to
+     * start again because a peer's offer changed what it carries (the app
+     * itself does that at once for a choice made in it), and camera backup
+     * looks for anything it missed.
      */
     private val tick = object : Runnable {
         override fun run() {
             if (Engine.restartWanted()) Engine.restartAsync(applicationContext)
-            // Shortly after starting, then every few minutes.
-            if (++ticks == 3 || ticks % (BACKUP_EVERY_MS / TICK_MS).toInt() == 0) backupSoon.run()
+            backupSoon.run()
             handler.postDelayed(this, TICK_MS)
         }
     }
@@ -97,6 +138,9 @@ class SyncService : Service() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         observer?.let { contentResolver.unregisterContentObserver(it) }
+        // Not there yet when it stopped before it was set up.
+        runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks) }
+        runCatching { unregisterReceiver(charger) }
         background.shutdown()
         Engine.stopAsync()
         super.onDestroy()
@@ -123,7 +167,7 @@ class SyncService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.notification_title))
-            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setSmallIcon(R.drawable.ic_store)
             .setContentIntent(open)
             .setOngoing(true)
             .build()
@@ -132,8 +176,8 @@ class SyncService : Service() {
     companion object {
         private const val CHANNEL_ID = "storeboard.sync"
         private const val NOTIFICATION_ID = 1
-        private const val TICK_MS = 5_000L
-        private const val BACKUP_EVERY_MS = 300_000L
+        private const val FIRST_TICK_MS = 15_000L
+        private const val TICK_MS = 300_000L
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, SyncService::class.java))

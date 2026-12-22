@@ -47,7 +47,15 @@ echo "SDK=$ANDROID_HOME NDK=${ANDROID_NDK_HOME:-none}"
 
 # 64-bit only: go-fuse's splice does not build for 32-bit ARM, and phones
 # that need 32-bit are a decade old (amd64 is for emulators).
-nix shell --impure nixpkgs#gomobile nixpkgs#jdk21 -c \
+# gomobile would otherwise put the module cache in its own (read-only) store
+# path; and nixpkgs' build of it uses a relative work directory, which current
+# Go refuses, so it is built here at the version go.mod pins.
+export GOPATH="$PWD/.go" GOFLAGS=-modcacherw TMPDIR="$PWD/.go/tmp"
+mkdir -p "$TMPDIR"
+export GOBIN="$PWD/.go/bin" PATH="$PWD/.go/bin:$PATH"
+v=$(nix shell --impure nixpkgs#go -c go list -m -f "{{.Version}}" golang.org/x/mobile)
+CGO_ENABLED=0 nix shell --impure nixpkgs#go -c go install golang.org/x/mobile/cmd/gomobile@"$v" golang.org/x/mobile/cmd/gobind@"$v"
+nix shell --impure nixpkgs#go nixpkgs#jdk21 -c \
 	gomobile bind -target=android/arm64,android/amd64 -androidapi 26 -o "$out" ./mobile
 
 echo "wrote $out"

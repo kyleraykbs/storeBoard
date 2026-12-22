@@ -336,6 +336,34 @@ func (d *Daemon) ReadAt(store, path string, offset, length int64) ([]byte, error
 	return d.eng.ReadAt(d.ctx, store, path, offset, length)
 }
 
+// Delete removes a file, or a folder with all that is in it. Machines that
+// keep versions still have them.
+func (d *Daemon) Delete(store, path string) error {
+	if err := d.enter(); err != nil {
+		return err
+	}
+	defer d.leave()
+	return d.eng.Delete(store, os.Getuid(), path)
+}
+
+// Move renames a file or folder within its store; a taken name is an error.
+func (d *Daemon) Move(store, from, to string) error {
+	if err := d.enter(); err != nil {
+		return err
+	}
+	defer d.leave()
+	return d.eng.Move(store, os.Getuid(), from, to)
+}
+
+// MakeDir makes an empty folder in a store.
+func (d *Daemon) MakeDir(store, path string) error {
+	if err := d.enter(); err != nil {
+		return err
+	}
+	defer d.leave()
+	return d.eng.MakeDir(store, os.Getuid(), path)
+}
+
 // Doctor is the health report as JSON (api.Doctor): the same checks
 // `storeboard doctor` runs against the desktop daemon.
 func (d *Daemon) Doctor() (string, error) {

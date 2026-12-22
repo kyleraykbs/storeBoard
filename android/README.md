@@ -13,15 +13,28 @@ and its own history.
   Everything in and out is JSON in the shapes the daemon's `/v1` document,
   the config file and the CLI already use; the phone speaks the same contract
   as the desktop, minus the local socket (an app has no CLI to serve).
-- `SyncService.kt` — a `dataSync` foreground service. On Android a socket in
-  a background process is killed with the process, and a peer that vanishes
-  is not a peer. The service is the engine's only owner.
+- `SyncService.kt` — the foreground service that owns the engine. On Android a
+  socket in a background process is killed with the process, and a peer that
+  vanishes is not a peer. It is a `specialUse` service: Android 15 gives a
+  `dataSync` one six hours a day, then crashes the app, and crashes it again
+  each time it comes back. It starts again after a restart or an update when
+  it was on (`Restarted` in `Model.kt`).
 - `StoreboardDocumentsProvider.kt` — the stores in the Files app and the
   system file picker (below).
-- `MainActivity.kt` — one screen: engine state, the status document
-  rendered, the config it reads, the log tail, a file picker, and the share
-  sheet. A file shared into storeboard is copied in and sent into the camera
-  store.
+- `MainActivity.kt` — the shell: three pages, and the share sheet. What is
+  shared in asks for a store and folder, starting where the last one went.
+  `Files.kt` is the switch, the stores and a file list that opens, shares,
+  saves, renames, deletes, brings back versions and adds; `Photos.kt` is
+  camera backup; `Settings.kt` is machines, running in the background, health,
+  the config and the log; `Welcome.kt` is the first start.
+- `Outbox.kt` — files on their way in, one send at a time, which goes on when
+  the screen closes.
+- `Kit.kt` — the rows, sheets and notices they are made of. TreeNet's app has
+  the same file.
+
+The links are quiet (DESIGN, `pingMs`), so nothing polls: the service tells the
+engine when the phone changes network (`Daemon.Redial`), and the screen asks
+for another try when it opens.
 
 ## Files integration
 
@@ -47,8 +60,8 @@ there are no roots (a folder already open says "storeboard is not running"),
 and the stores appear on their own when it starts. The provider does not
 start the service itself: that would undo the stop button, and Android 12+
 refuses a foreground service started from the background. Creating,
-renaming and deleting through the Files app are not offered yet, nor are
-search, recents and thumbnails; a folder refreshes when the engine starts or
+renaming and deleting are in the app (`Daemon.MakeDir`, `Move`, `Delete`), not
+yet through the Files app, nor are search, recents and thumbnails; a folder refreshes when the engine starts or
 stops, not yet when a peer changes it.
 
 ## Building
@@ -79,32 +92,20 @@ Maven into `~/.gradle` on first run.
 
 ## First run
 
-The app writes a config with two stores — `camera` (the roll, kept local,
-syncing out) and `photos` (the library, syncing down, kept readable offline)
-— and starts the engine. Two lines to edit before it is useful, and they are
-the same line on both sides:
-
-- here: the pool's name and a dialable endpoint (`peers.pool.endpoints`).
-  The phone dials out, so the endpoint is what makes the pool reachable.
-- on the pool: this phone, listed in the group (`peers = [ "…" "phone" ]`).
-  No endpoint needed — a declared but unaddressed peer just waits to be
-  dialled, and the daemon rejects a name it does not know (DESIGN
-  invariant 11/14), which is what keeps pairing a config change on machines
-  you own rather than a secret passed around.
+The app asks for this phone's name, one machine and its address, and writes a
+config with no stores: they come from that machine's offers, each off until
+someone streams or keeps it. The machine must list this phone, by that name,
+in a group with it; it needs no address for the phone, which dials out. A name
+it doesn't know is refused (DESIGN invariant 11/14), which is what keeps
+pairing a config change on machines you own rather than a secret passed around.
 
 Install with `adb install android/app/build/outputs/apk/debug/app-debug.apk`.
-The APK carries all four ABIs (~30 MB, mostly the Go runtime), so any phone
-or emulator will take it.
+It is for 64-bit phones, and the amd64 emulator.
 
 ## Deliberate gaps
 
 - The root and its stores are app-private (`/data/data/dev.kyle.storeboard/files`), so no
   storage permission is needed and nothing else on the phone can read or
-  corrupt the store. Adopting the real `DCIM/` camera roll is the next step
-  and needs a decision: a store rooted there (or a declared symlink) requires
-  `MANAGE_EXTERNAL_STORAGE` (sideload-only, which this app is), or a
-  MediaStore-based importer that copies rather than links.
-- Restore is wired to the engine but not yet to a screen; the version list is
-  one dialog away.
-- The status view renders the document's fields tolerantly, so a daemon that
-  grows a field does not break the app glance.
+  corrupt the store. Camera backup copies out of the camera's own folder
+  through MediaStore instead of keeping a store there.
+- A streamed store has no versions here: the machines that keep it do.

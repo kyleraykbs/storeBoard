@@ -6,704 +6,243 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
-import android.widget.Toast
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
-import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
+import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * Setup the first time (this phone's name, and a machine to learn stores
- * from), then one screen: what the engine is doing, the stores peers offer
- * and how the phone carries each, camera backup, sharing, the peers, and the
- * raw config and log for when something is wrong.
- */
+/** What the screen is doing, beyond what the engine says. */
+class Ui {
+    var busy by mutableStateOf("")
+    var problem by mutableStateOf("")
+    /** Something another app shared, waiting for a place to go. */
+    var parcel by mutableStateOf<Parcel?>(null)
+    var configured by mutableStateOf(false)
+}
+
+/** What a page can do. */
+class Act(private val ctx: Context, private val scope: CoroutineScope, private val snack: SnackbarHostState, private val ui: Ui, val look: () -> Unit) {
+    fun say(what: String) {
+        scope.launch {
+            snack.currentSnackbarData?.dismiss()
+            snack.showSnackbar(what)
+        }
+    }
+
+    /** Runs [work] off the main thread; says [done] or what went wrong, then looks again. */
+    fun run(done: String = "", then: () -> Unit = {}, work: () -> Unit) {
+        ui.problem = ""
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching(work) }
+            r.onSuccess { if (done.isNotEmpty()) say(done); then() }.onFailure { ui.problem = it.message ?: it.toString() }
+            look()
+        }
+    }
+
+    fun turn(on: Boolean) {
+        ui.problem = ""
+        Engine.setWanted(ctx, on)
+        ui.busy = if (on) "Starting…" else ""
+        if (on) SyncService.start(ctx) else SyncService.stop(ctx)
+        look()
+    }
+
+    /** Off, streamed or kept. The engine starts again when that changes what it carries. */
+    fun choose(store: String, mode: String) {
+        ui.problem = ""
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { Engine.subscribe(store, mode) } }
+                .onSuccess { if (it) restart("Applying…") }.onFailure { ui.problem = it.message ?: it.toString() }
+            look()
+        }
+    }
+
+    fun restart(why: String) {
+        ui.busy = why
+        Engine.restartAsync(ctx) { look() }
+    }
+}
+
 class MainActivity : ComponentActivity() {
+    private val ui = Ui()
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Android 15 draws apps under the system bars; the screen keeps
-        // clear of them itself (safeDrawingPadding).
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-
+        ui.configured = Engine.configured(this)
         setContent {
-            val dark = isSystemInDarkTheme()
-            val scheme = when {
-                Build.VERSION.SDK_INT >= 31 && dark -> dynamicDarkColorScheme(this)
-                Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(this)
-                dark -> darkColorScheme()
-                else -> lightColorScheme()
-            }
-            MaterialTheme(colorScheme = scheme) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    var configured by remember { mutableStateOf(Engine.configured(this)) }
-                    if (configured) {
-                        App()
-                    } else {
-                        Setup { phone, peer, endpoint ->
-                            Engine.configFile(this).writeText(Engine.setupConfig(this, phone, peer, endpoint))
-                            askNotifications()
-                            SyncService.start(this)
-                            configured = true
-                            Background.ask(this)
-                        }
-                    }
+            AppTheme {
+                if (ui.configured) App(ui) else Welcome { phone, peer, endpoint ->
+                    Engine.configFile(this).writeText(Engine.setupConfig(this, phone, peer, endpoint))
+                    Engine.setWanted(this, true)
+                    SyncService.start(this)
+                    ui.busy = "Starting…"
+                    ui.configured = true
                 }
             }
         }
-
-        if (Engine.configured(this)) {
-            askNotifications()
-            if (!Engine.running()) SyncService.start(this)
-        }
+        if (Engine.wanted(this) && !Engine.running()) SyncService.start(this)
         // A recreated activity (rotation, process restore) carries the same
         // launching intent; only a fresh launch is a new share, or every
         // rotation would send the file again.
-        if (savedInstanceState == null) handleSend(intent)
-    }
-
-    private fun askNotifications() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
+        if (savedInstanceState == null) shared(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleSend(intent)
+        shared(intent)
     }
 
-    /** A file shared into storeboard is a send, to where the person chose. */
-    private fun handleSend(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
+    /** Files or a text shared into Storeboard: the screen asks where they go. */
+    private fun shared(intent: Intent?) {
+        val uris = when (intent?.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> return
+        }
         // Reopened from recents, the activity is handed the share that
-        // launched it the first time; that file was already sent.
+        // launched it the first time; that one was already dealt with.
         if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
-        val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
         // Consumed: nothing that reads this intent again may send it twice.
         intent.action = null
-        if (uri != null) sendUri(uri)
-    }
-
-    fun sendUri(uri: Uri) {
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                // On a cold start the share arrives before the service has
-                // brought the engine up; wait for it rather than failing.
-                if (Engine.awaitRunning()) {
-                    send(uri)
-                } else {
-                    "Couldn't send it: ${Engine.lastError ?: "storeboard isn't running"}"
-                }
-            }
-            Toast.makeText(this@MainActivity, result, Toast.LENGTH_LONG).show()
-        }
-    }
-
-    // The engine writes into its own directories, so a shared file is copied
-    // in first: the share sheet hands over a URI, the mesh deals in paths.
-    // The engine copies, never moves, so the cache copy is this side's to
-    // delete — whether or not the send succeeded.
-    private fun send(uri: Uri): String {
-        val target = SharedFiles.target(this)
-            ?: return "Choose where shared files go first, in storeboard"
-        var copy: File? = null
-        return try {
-            val name = displayName(uri)
-            val inbox = File(cacheDir, "shared").apply { mkdirs() }
-            val file = File(inbox, name)
-            copy = file
-            contentResolver.openInputStream(uri)?.use { input ->
-                file.outputStream().use { output -> input.copyTo(output) }
-            } ?: return "Couldn't read $name"
-            val dest = if (target.second.isEmpty()) name else "${target.second}/$name"
-            val sent = JSONObject(Engine.send(target.first, file, dest))
-            "Sent to ${target.first}/${sent.optString("path")}"
-        } catch (e: Exception) {
-            "Couldn't send it: ${e.message}"
-        } finally {
-            copy?.delete()
-        }
-    }
-
-    private fun displayName(uri: Uri): String {
-        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val at = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (at >= 0) cursor.getString(at)?.let { return File(it).name }
-            }
-        }
-        return uri.lastPathSegment?.let { File(it).name } ?: "shared-file"
-    }
-}
-
-/** Where files shared into storeboard go: a store and a folder in it. */
-object SharedFiles {
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("shared-files", Context.MODE_PRIVATE)
-
-    fun target(ctx: Context): Pair<String, String>? {
-        val store = prefs(ctx).getString("store", "") ?: ""
-        return if (store.isEmpty()) null else store to (prefs(ctx).getString("folder", "") ?: "")
-    }
-
-    fun set(ctx: Context, store: String, folder: String) {
-        prefs(ctx).edit().putString("store", store).putString("folder", folder.trim('/')).apply()
-    }
-}
-
-/** A name storeboard accepts for a peer: letters, digits, '-', '_', '.'. */
-private fun validName(s: String) = s.isNotEmpty() && !s.startsWith(".") && s.all { it.isLetterOrDigit() || it in "-_." }
-
-@Composable
-private fun Setup(onDone: (String, String, String) -> Unit) {
-    var phone by remember { mutableStateOf("") }
-    var peer by remember { mutableStateOf("") }
-    var endpoint by remember { mutableStateOf("") }
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("storeboard", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "This phone syncs with machines that list it in their config. Name it as they do, " +
-                "and give one of them to start from: the stores it offers show up here, and you " +
-                "choose which the phone carries.",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        OutlinedTextField(
-            phone, { phone = it.trim() }, label = { Text("This phone's name") }, placeholder = { Text("phone") },
-            singleLine = true, isError = phone.isNotEmpty() && !validName(phone), modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            peer, { peer = it.trim() }, label = { Text("A machine to sync with") }, placeholder = { Text("server") },
-            singleLine = true, isError = peer.isNotEmpty() && !validName(peer), modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            endpoint, { endpoint = it.trim() }, label = { Text("Its address") }, placeholder = { Text("server.example.org:4242") },
-            supportingText = { Text("host:port where its storeboard listens") },
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth(),
-        )
-        Button(
-            enabled = validName(phone) && validName(peer) && phone != peer && endpoint.contains(':'),
-            onClick = { onDone(phone, peer, endpoint) },
-        ) { Text("Start") }
-    }
-}
-
-/** What the screen shows, read off the main thread. */
-private data class Snapshot(
-    val running: Boolean = false,
-    val status: JSONObject? = null,
-    val offers: JSONObject? = null,
-    val error: String = "",
-    val log: String = "",
-)
-
-private fun snapshot(ctx: Context) = Snapshot(
-    running = Engine.running(),
-    status = Engine.status().takeIf { it.isNotEmpty() }?.let { runCatching { JSONObject(it) }.getOrNull() },
-    offers = Engine.offers().takeIf { it.isNotEmpty() }?.let { runCatching { JSONObject(it) }.getOrNull() },
-    error = Engine.lastError ?: "",
-    log = tail(Engine.logFile(ctx)),
-)
-
-@Composable
-private fun App() {
-    val ctx = LocalContext.current
-    val activity = ctx as MainActivity
-    val scope = rememberCoroutineScope()
-    var snap by remember { mutableStateOf(Snapshot()) }
-    var busy by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf("") }
-    var tick by remember { mutableStateOf(0) }
-
-    LaunchedEffect(tick) {
-        while (true) {
-            snap = withContext(Dispatchers.IO) { snapshot(ctx) }
-            if (busy.isNotEmpty() && snap.running && !Engine.restartWanted()) busy = ""
-            delay(2000)
-        }
-    }
-
-    /** A subscription change: record it, and start again when it changes what is carried. */
-    fun choose(store: String, mode: String) {
-        message = ""
-        scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Engine.subscribe(store, mode) } }
-            r.onSuccess { restart ->
-                if (restart) {
-                    busy = "Applying…"
-                    Engine.restartAsync(ctx)
-                }
-            }.onFailure { message = it.message ?: it.toString() }
-            tick++
-        }
-    }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) activity.sendUri(uri)
-    }
-
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        val connections = snap.status?.optJSONArray("connections") ?: JSONArray()
-        val up = (0 until connections.length()).map { connections.getJSONObject(it) }.filter { it.optString("state") == "connected" }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("storeboard", style = MaterialTheme.typography.headlineMedium)
-                Text(
-                    when {
-                        !snap.running -> "Off"
-                        up.isNotEmpty() -> "Syncing with " + up.joinToString(", ") { it.optString("peer") }
-                        else -> "On, waiting for a peer"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            Switch(
-                checked = snap.running,
-                onCheckedChange = {
-                    if (it) SyncService.start(ctx) else SyncService.stop(ctx)
-                    tick++
-                },
-            )
-        }
-        if (busy.isNotEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(10.dp))
-                Text(busy)
-            }
-        }
-        val problem = message.ifEmpty { snap.error }
-        if (problem.isNotEmpty()) {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                Text(problem, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onErrorContainer)
-            }
-        }
-
-        BackgroundCard()
-        StoresCard(snap, ::choose)
-        val carried = carriedStores(snap)
-        CameraCard(carried)
-        SharedCard(carried) { picker.launch(arrayOf("*/*")) }
-        PeersCard(snap) { tick++ }
-        AdvancedCard(snap) { tick++ }
-    }
-}
-
-/** The stores the phone carries now, by name. */
-private fun carriedStores(snap: Snapshot): List<String> {
-    val sync = snap.status?.optJSONArray("sync") ?: return emptyList()
-    return (0 until sync.length()).map { sync.getJSONObject(it).optString("store") }.filter { it.isNotEmpty() }.sorted()
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun StoresCard(snap: Snapshot, choose: (String, String) -> Unit) {
-    val offers = snap.offers?.optJSONArray("offers") ?: JSONArray()
-    val sync = snap.status?.optJSONArray("sync") ?: JSONArray()
-    val state = (0 until sync.length()).associate { sync.getJSONObject(it).let { s -> s.optString("store") to s } }
-    val me = snap.status?.optString("peer").orEmpty()
-    val connections = snap.status?.optJSONArray("connections") ?: JSONArray()
-    val connected = (0 until connections.length()).map { connections.getJSONObject(it) }
-        .filter { it.optString("state") == "connected" }.map { it.optString("peer") }.toSet()
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Stores", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Stream: in the Files app, fetched as you open things. Keep: a full copy on the phone, for offline.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            if (offers.length() == 0) {
-                Text(
-                    if (snap.running) {
-                        "No stores offered yet. They come when a peer connects; its config must list this phone in a group with it."
-                    } else {
-                        "Turn storeboard on to see the stores your peers offer."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            val modes = listOf("off" to "Off", "stream" to "Stream", "local" to "Keep")
-            for (i in 0 until offers.length()) {
-                val o = offers.getJSONObject(i)
-                val name = o.getString("name")
-                val from = o.optJSONArray("from")?.let { a -> (0 until a.length()).joinToString(", ") { a.getString(it) } } ?: ""
-                val s = state[name]
-                val holders = o.optJSONArray("holders")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
-                val holder = me in holders
-                val detail = buildString {
-                    append(if (holders.isNotEmpty()) "held by ${holders.joinToString(", ")}" else "from $from")
-                    if (holders.isNotEmpty() && !holder && o.optString("mode") == "stream" && holders.none { it in connected }) {
-                        append(" · no holder connected")
-                    }
-                    if (s != null) {
-                        append(" · ${s.optInt("entries")} files")
-                        // Pending is what the store has that is not on the
-                        // phone: all of a streamed store, by design. Only a
-                        // kept store is still waiting for it.
-                        if (o.optString("mode") == "local" && s.optInt("pending") > 0) {
-                            append(", ${s.optInt("pending")} still arriving")
-                        }
-                    }
-                }
-                Column {
-                    Text(name, style = MaterialTheme.typography.bodyLarge)
-                    Text(detail, style = MaterialTheme.typography.bodySmall)
-                    if (o.optString("carried") == "declared") {
-                        Text("Set in this phone's config", style = MaterialTheme.typography.bodySmall)
-                    } else if (holder) {
-                        Text("This phone is a holder: it keeps it in full", style = MaterialTheme.typography.bodySmall)
-                    } else {
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                            modes.forEachIndexed { at, (mode, label) ->
-                                SegmentedButton(
-                                    selected = o.optString("mode") == mode,
-                                    onClick = { if (o.optString("mode") != mode) choose(name, mode) },
-                                    shape = SegmentedButtonDefaults.itemShape(at, modes.size),
-                                ) { Text(label) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** A store and a folder in it, chosen from the stores the phone carries. */
-@Composable
-private fun StoreAndFolder(
-    carried: List<String>,
-    store: String,
-    folder: String,
-    onStore: (String) -> Unit,
-    onFolder: (String) -> Unit,
-    folderHint: String,
-) {
-    if (carried.isEmpty()) {
-        Text("Subscribe to a store first.", style = MaterialTheme.typography.bodySmall)
-        return
-    }
-    Text("Into the store", style = MaterialTheme.typography.labelLarge)
-    for (s in carried) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = store == s, onClick = { onStore(s) })
-            Text(s)
-        }
-    }
-    OutlinedTextField(
-        folder, onFolder, label = { Text("Folder in it") }, placeholder = { Text(folderHint) },
-        supportingText = { Text("Empty puts them at the top of the store") },
-        singleLine = true, modifier = Modifier.fillMaxWidth(),
-    )
-}
-
-@Composable
-private fun CameraCard(carried: List<String>) {
-    val ctx = LocalContext.current
-    var settings by remember { mutableStateOf(CameraBackup.settings(ctx)) }
-    var editing by remember { mutableStateOf(false) }
-    var store by remember { mutableStateOf(settings.store) }
-    var folder by remember { mutableStateOf(settings.folder) }
-    var existing by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf(CameraBackup.lastResult) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            result = CameraBackup.lastResult
-            delay(2000)
-        }
-    }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted.values.all { it }) {
-            CameraBackup.enable(ctx, store, folder, existing)
-            settings = CameraBackup.settings(ctx)
-            editing = false
-            CameraBackup.runSoon(ctx)
-        } else {
-            result = "Camera backup needs permission to read photos and videos"
-        }
-    }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Camera backup", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        if (settings.enabled) {
-                            "What the camera takes goes to ${settings.store}" + (if (settings.folder.isNotEmpty()) "/${settings.folder}" else "")
-                        } else {
-                            "Off"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Switch(checked = settings.enabled || editing, onCheckedChange = {
-                    if (it) {
-                        editing = true
-                    } else {
-                        editing = false
-                        CameraBackup.disable(ctx)
-                        settings = CameraBackup.settings(ctx)
-                    }
-                })
-            }
-            if (editing) {
-                StoreAndFolder(carried, store, folder, { store = it }, { folder = it }, "Phone/Camera")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(existing, { existing = it })
-                    Text("Also the photos already on the phone", style = MaterialTheme.typography.bodyMedium)
-                }
-                Button(enabled = store.isNotEmpty(), onClick = { ask.launch(CameraBackup.permissions()) }) { Text("Turn on") }
-            }
-            if (settings.enabled && !editing) {
-                if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { CameraBackup.runSoon(ctx) }) { Text("Back up now") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SharedCard(carried: List<String>, onSendFile: () -> Unit) {
-    val ctx = LocalContext.current
-    var target by remember { mutableStateOf(SharedFiles.target(ctx)) }
-    var editing by remember { mutableStateOf(false) }
-    var store by remember { mutableStateOf(target?.first ?: "") }
-    var folder by remember { mutableStateOf(target?.second ?: "") }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Sharing into storeboard", style = MaterialTheme.typography.titleMedium)
-            Text(
-                target?.let { "A file shared to storeboard goes to ${it.first}" + (if (it.second.isNotEmpty()) "/${it.second}" else "") }
-                    ?: "Choose where files shared to storeboard go.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            if (editing) {
-                StoreAndFolder(carried, store, folder, { store = it }, { folder = it }, "Shared")
-                Button(enabled = store.isNotEmpty(), onClick = {
-                    SharedFiles.set(ctx, store, folder)
-                    target = SharedFiles.target(ctx)
-                    editing = false
-                }) { Text("Save") }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { editing = true }) { Text(if (target == null) "Choose" else "Change") }
-                    if (target != null) OutlinedButton(onClick = onSendFile) { Text("Send a file") }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PeersCard(snap: Snapshot, changed: () -> Unit) {
-    val ctx = LocalContext.current
-    val connections = snap.status?.optJSONArray("connections") ?: JSONArray()
-    var adding by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var endpoint by remember { mutableStateOf("") }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Peers", style = MaterialTheme.typography.titleMedium)
-            for (i in 0 until connections.length()) {
-                val c = connections.getJSONObject(i)
-                val stateText = when (c.optString("state")) {
-                    "connected" -> "connected" + c.optString("endpoint").let { if (it.isEmpty()) "" else " at $it" }
-                    "dialing" -> "trying to reach it"
-                    "backoff" -> "not reachable; trying again soon"
-                    "unaddressed" -> "no address: it connects to this phone"
-                    else -> c.optString("state")
-                }
-                Text("${c.optString("peer")}: $stateText", style = MaterialTheme.typography.bodyMedium)
-            }
-            if (adding) {
-                OutlinedTextField(name, { name = it.trim() }, label = { Text("Its name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(
-                    endpoint, { endpoint = it.trim() }, label = { Text("Its address") }, placeholder = { Text("host:4242") },
-                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth(),
-                )
-                Button(enabled = validName(name) && endpoint.contains(':'), onClick = {
-                    Engine.addPeer(ctx, name, endpoint)
-                    Engine.restartAsync(ctx)
-                    adding = false
-                    name = ""
-                    endpoint = ""
-                    changed()
-                }) { Text("Add") }
-            } else {
-                TextButton(onClick = { adding = true }) { Text("Add a peer") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AdvancedCard(snap: Snapshot, changed: () -> Unit) {
-    val ctx = LocalContext.current
-    var open by remember { mutableStateOf(false) }
-    var config by remember { mutableStateOf("") }
-    TextButton(onClick = {
-        open = !open
-        if (open) config = Engine.configFile(ctx).takeIf { it.exists() }?.readText() ?: ""
-    }) { Text(if (open) "Hide the config and log" else "Config and log") }
-    if (!open) return
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Config", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                config, { config = it }, modifier = Modifier.fillMaxWidth(),
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), minLines = 8,
-            )
-            Button(onClick = {
-                Engine.configFile(ctx).writeText(config)
-                Engine.restartAsync(ctx)
-                changed()
-                Toast.makeText(ctx, "Saved; starting again with it", Toast.LENGTH_SHORT).show()
-            }) { Text("Save and restart") }
-            Text("Log", style = MaterialTheme.typography.titleMedium)
-            SelectionContainer {
-                Text(
-                    snap.log.ifEmpty { "Nothing logged yet." },
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                )
-            }
-        }
-    }
-}
-
-/** The tail of the log, without reading a file that grows without bound. */
-private fun tail(file: File, bytes: Long = 32 * 1024, lines: Int = 60): String {
-    if (!file.exists()) return ""
-    return try {
-        val length = file.length()
-        val from = if (length > bytes) length - bytes else 0
-        val text = StringBuilder()
-        file.inputStream().use { input ->
-            input.skip(from)
-            input.bufferedReader().forEachLine { text.appendLine(it) }
-        }
-        text.lines().takeLast(lines).joinToString("\n")
-    } catch (e: Exception) {
-        "log unreadable: ${e.message}"
+        val text = if (uris.isEmpty()) intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty() else ""
+        // Our own files are in a store already, and a file:// path is
+        // somebody else naming a file of ours.
+        val ok = uris.filter { it.scheme == "content" && it.authority != StoreboardDocumentsProvider.AUTHORITY }
+        if (ok.isNotEmpty() || text.isNotEmpty()) ui.parcel = Parcel(ok, text)
+        else if (uris.isNotEmpty()) ui.problem = "That is in a store already"
     }
 }
 
 /** Running in the background: Android's battery optimization and notifications. */
 object Background {
-    fun unrestricted(ctx: Context): Boolean =
-        ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+    fun unrestricted(ctx: Context): Boolean = ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
 
-    fun notificationsAllowed(ctx: Context): Boolean =
-        Build.VERSION.SDK_INT < 33 ||
-            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    fun notificationsAllowed(ctx: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
+        ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
-    /** Android's own dialog: let storeboard run in the background. */
+    /** Android's own dialog: let Storeboard run in the background. */
     fun ask(ctx: Context) {
-        if (unrestricted(ctx)) return
-        runCatching {
-            ctx.startActivity(
-                Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")),
-            )
-        }
+        runCatching { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))) }
     }
 }
 
-/** Shown until storeboard may run in the background and show its notification. */
+private enum class Tab(val title: String, val icon: ImageVector, val picked: ImageVector) {
+    Files("Files", Icons.Outlined.Folder, Icons.Rounded.Folder),
+    Photos("Photos", Icons.Outlined.PhotoLibrary, Icons.Rounded.PhotoLibrary),
+    Settings("Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BackgroundCard() {
+private fun App(ui: Ui) {
     val ctx = LocalContext.current
-    var unrestricted by remember { mutableStateOf(Background.unrestricted(ctx)) }
-    var notifications by remember { mutableStateOf(Background.notificationsAllowed(ctx)) }
+    val scope = rememberCoroutineScope()
+    val snack = remember { SnackbarHostState() }
+    val poke = remember { Channel<Unit>(Channel.CONFLATED) }
+    val act = remember { Act(ctx, scope, snack, ui) { poke.trySend(Unit) } }
+    var snap by remember { mutableStateOf(Snap()) }
+    var tab by rememberSaveable { mutableStateOf(Tab.Files) }
+    /** The open folder as "store/path", or "" for the list of stores. */
+    var at by rememberSaveable { mutableStateOf("") }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Only while the screen is on view: in the background it would keep the
+    // phone busy for nothing.
     LaunchedEffect(Unit) {
-        while (true) {
-            unrestricted = Background.unrestricted(ctx)
-            notifications = Background.notificationsAllowed(ctx)
-            delay(2000)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Someone is looking: try what can't be reached now, not later.
+            withContext(Dispatchers.IO) { Engine.redial(false) }
+            while (true) {
+                snap = withContext(Dispatchers.IO) { snapshot() }
+                if (ui.busy.isNotEmpty() && (snap.running && !Engine.restartWanted() || snap.error.isNotEmpty())) ui.busy = ""
+                withTimeoutOrNull(2000) { poke.receive() }
+            }
         }
     }
-    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifications = it }
-    if (unrestricted && notifications) return
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Keep syncing in the background", style = MaterialTheme.typography.titleMedium)
-            if (!unrestricted) {
-                Text(
-                    "Android may stop storeboard to save battery, and then this phone drops off your mesh and camera backup waits. Let it run unrestricted.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Button(onClick = { Background.ask(ctx) }) { Text("Allow background use") }
+    LaunchedEffect(Outbox.said) {
+        val (what, ok) = Outbox.said ?: return@LaunchedEffect
+        Outbox.said = null
+        if (ok) act.say(what) else ui.problem = what
+    }
+
+    if (tab == Tab.Files && at.isNotEmpty()) {
+        FolderScreen(at, snap, ui, act, snack, onOpen = { at = it })
+    } else {
+        BackHandler(tab != Tab.Files) { tab = Tab.Files }
+        val bar = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
+        Scaffold(
+            Modifier.fillMaxSize().nestedScroll(bar.nestedScrollConnection),
+            topBar = { TopAppBar({ Text(if (tab == Tab.Files) "Storeboard" else tab.title, style = MaterialTheme.typography.headlineSmall) }, scrollBehavior = bar) },
+            bottomBar = {
+                NavigationBar {
+                    for (t in Tab.entries) NavigationBarItem(tab == t, { tab = t }, { Icon(if (tab == t) t.picked else t.icon, null) }, label = { Text(t.title) })
+                }
+            },
+            snackbarHost = { SnackbarHost(snack) },
+        ) { pad ->
+            val m = Modifier.padding(pad)
+            when (tab) {
+                Tab.Files -> StoresPage(snap, ui, act, m) { at = it }
+                Tab.Photos -> PhotosPage(snap, act, m) { at = it; tab = Tab.Files }
+                Tab.Settings -> SettingsPage(snap, ui, act, m)
             }
-            if (!notifications && Build.VERSION.SDK_INT >= 33) {
-                Text(
-                    "Its notification is how Android knows it is working; without it, it may be stopped sooner.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                OutlinedButton(onClick = { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow notifications") }
-            }
+        }
+    }
+    ui.parcel?.let { p ->
+        val last = SharedFiles.target(ctx)
+        PlaceSheet(
+            if (p.text.isNotEmpty()) "Keep this text in" else if (p.uris.size == 1) "Add the file to" else "Add ${p.uris.size} files to",
+            "Add here", snap, last?.first ?: "", last?.second ?: "", onClose = { ui.parcel = null },
+        ) { store, folder ->
+            ui.parcel = null
+            SharedFiles.set(ctx, store, folder)
+            Outbox.send(ctx, p, store, folder)
         }
     }
 }
