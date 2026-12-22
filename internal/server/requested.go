@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,6 +58,10 @@ func (s *Server) handleRequestStore(w http.ResponseWriter, r *http.Request) {
 	}
 	unit := unitOf(pid)
 	by := unit
+	if unit == "" && uid != 0 {
+		s.requestPersonal(w, uid, p)
+		return
+	}
 	switch {
 	case unit != "":
 		ns := strings.TrimSuffix(unit, ".service") + "."
@@ -64,12 +69,14 @@ func (s *Server) handleRequestStore(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("%s may only request stores named %s*", unit, ns)})
 			return
 		}
-	case uid == 0:
-		by = "root"
 	default:
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only a system service or root may request a store"})
-		return
+		by = "root"
 	}
+	s.request(w, p, by)
+}
+
+// request answers with the store of that name, making it first if need be.
+func (s *Server) request(w http.ResponseWriter, p RequestStoreParams, by string) {
 	path := filepath.Join(s.cfg.Root, p.Name)
 	if _, ok := s.cfg.StoreTree[p.Name]; ok {
 		how := "declared"
@@ -151,7 +158,9 @@ func (s *Server) handleOffers(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		var subs map[string]config.Subscription
 		if subs, err = config.LoadSubscriptions(s.cfg.DataDir); err == nil {
-			writeJSON(w, http.StatusOK, map[string]any{"policy": s.cfg.SubscribeDefault(), "offers": s.cfg.OfferList(offers, subs)})
+			hidden := s.hiddenFrom(r)
+			list := slices.DeleteFunc(s.cfg.OfferList(offers, subs), func(o api.Offered) bool { return hidden(o.Name) })
+			writeJSON(w, http.StatusOK, map[string]any{"policy": s.cfg.SubscribeDefault(), "offers": list})
 			return
 		}
 	}

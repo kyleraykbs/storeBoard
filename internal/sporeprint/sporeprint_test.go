@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"net"
 	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
 	"testing"
 )
 
-// fakeAgent allows exactly one (user, perm, store).
-func fakeAgent(t *testing.T, user, perm, store string) string {
+// fakeAgent links one uid to a person and allows them exactly one (perm,
+// store).
+func fakeAgent(t *testing.T, uid int, person, perm, store string) string {
 	dir, _ := os.MkdirTemp("", "gh")
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "s")
@@ -29,11 +28,18 @@ func fakeAgent(t *testing.T, user, perm, store string) string {
 			}
 			line, _ := bufio.NewReader(c).ReadBytes('\n')
 			var req struct {
-				Params map[string]string `json:"params"`
+				Method string         `json:"method"`
+				Params map[string]any `json:"params"`
 			}
 			json.Unmarshal(line, &req)
-			ok := req.Params["user"] == user && req.Params["perm"] == perm && req.Params["resource"] == store
-			b, _ := json.Marshal(map[string]any{"id": 1, "result": map[string]bool{"allowed": ok}})
+			res := map[string]any{"allowed": req.Params["user"] == person && req.Params["perm"] == perm && req.Params["resource"] == store}
+			if req.Method == "who" {
+				res = map[string]any{"login": "whoever"}
+				if req.Params["uid"] == float64(uid) {
+					res["person"] = person
+				}
+			}
+			b, _ := json.Marshal(map[string]any{"id": 1, "result": res})
 			c.Write(append(b, '\n'))
 			c.Close()
 		}
@@ -42,12 +48,12 @@ func fakeAgent(t *testing.T, user, perm, store string) string {
 }
 
 func TestAgent(t *testing.T) {
-	me, err := user.Current()
-	if err != nil {
-		t.Skip("no current user")
+	const uid = 1001
+	sock := fakeAgent(t, uid, "lain", Write, "Photos")
+	check := Agent(sock)
+	if check(1002, Write, "Photos") {
+		t.Fatal("an account linked to nobody was allowed")
 	}
-	uid, _ := strconv.Atoi(me.Uid)
-	check := Agent(fakeAgent(t, me.Username, Write, "Photos"))
 	if !check(uid, Write, "Photos") {
 		t.Fatal("granted, but refused")
 	}

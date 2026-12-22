@@ -240,6 +240,28 @@ be told the tree by its config: its peers tell it.
   the daemon, as a request does. Unsubscribing deletes nothing (invariant
   1): the files stay where they are.
 
+### People's stores (decided 2026-12-22)
+
+A program running as a person's Linux account may ask for that person's store
+for its app, `user.<person>.<app>`, with no token, no root and no declaration
+per app (`POST /v1/stores`, a name only). Off unless `people.group` names the
+declared group they sync in: a program still never picks peers.
+
+- **Whose account it is** comes from `people.logins`, else Sporeprint's agent
+  (`who`). Equal names never link an account to a person.
+- **Its files are that account's alone** (0700), always local, so they work
+  offline. Every program running as the person can reach all their stores.
+- **A machine that only keeps one safe** (a holder where the person has no
+  account) seals it: root, 0700, never the surrounding directory's owner.
+- **`learn.subscribe` does not cover them.** They come to a machine when their
+  person uses them there; holders keep them whatever else is chosen.
+- **They are not announced.** Status, space, doctor, offers and scan leave out
+  another person's stores, except for root and whoever holds `storeboard.read`
+  on them. The space total still counts them.
+- **Refused, not half-made:** a root inside someone else's home, which the
+  person's programs could not enter; and a store this machine already keeps for
+  another account.
+
 ### Holders (decided 2026-11-25)
 
 All machines are peers; a holder is one that keeps a store in full, always.

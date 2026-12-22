@@ -422,6 +422,9 @@ type Config struct {
 	// Friends, per machine, accepts other people's devices (see Friends).
 	Friends *Friends `json:"friends,omitempty"`
 
+	// People, per machine, gives people their own stores (see People).
+	People *People `json:"people,omitempty"`
+
 	// Backup, per machine, keeps a thinned history of every file's versions.
 	// A store that is streamed on this machine keeps none.
 	Backup *Backup `json:"backup,omitempty"`
@@ -755,6 +758,10 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if err := c.checkPeople(); err != nil {
+		return err
+	}
+
 	for name, g := range c.Groups {
 		if err := checkName("group", name); err != nil {
 			return err
@@ -1057,6 +1064,9 @@ func (c *Config) PermissionsFor(store string) *Permissions {
 	if ok {
 		declared = v.Permissions
 		groupDefault = c.Groups[v.Group].Permissions
+	}
+	if IsPersonal(store) {
+		groupDefault = &sealed
 	}
 	out := mergePerms(groupDefault, declared)
 	if local, exists := c.Permissions[store]; exists {

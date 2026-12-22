@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -264,7 +265,7 @@ func (s *Server) handleSpace(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.engine.Space())
+	writeJSON(w, http.StatusOK, s.spaceFor(r))
 }
 
 // handleDoctor is the health report: the status document's numbers, judged.
@@ -274,7 +275,7 @@ func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.engine.Doctor(s.transport.Snapshot()))
+	writeJSON(w, http.StatusOK, s.doctorFor(r))
 }
 
 // handleHeap writes a heap profile for `go tool pprof`: what holds the
@@ -373,6 +374,10 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, name string)
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	if s.hiddenFrom(r)(name) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("unknown store %q", name)})
 		return
 	}
 	if err := s.engine.ScanSoon(name); err != nil {
@@ -522,6 +527,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
+	hidden := s.hiddenFrom(r)
+	groups := s.cfg.GroupList()
+	for i := range groups {
+		groups[i].Stores = slices.DeleteFunc(groups[i].Stores, hidden)
+	}
 	// The config's view builders sort and return non-nil slices: the
 	// contract says arrays, never null — a nil slice would marshal to null
 	// and break `.stores[]` in jq.
@@ -535,10 +545,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Root:          s.cfg.Root,
 		Peer:          s.cfg.Peer,
 		Peers:         s.cfg.PeerList(),
-		Groups:        s.cfg.GroupList(),
-		Stores:        s.cfg.Stores(),
+		Groups:        groups,
+		Stores:        slices.DeleteFunc(s.cfg.Stores(), func(v api.Store) bool { return hidden(v.Name) }),
 		Connections:   s.transport.Snapshot(),
-		Sync:          s.engine.Snapshot(),
+		Sync:          slices.DeleteFunc(s.engine.Snapshot(), func(v api.StoreSync) bool { return hidden(v.Store) }),
 	})
 }
 

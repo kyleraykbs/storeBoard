@@ -153,6 +153,7 @@ in
       groups
       learn
       friends
+      people
       stores
       permissions
       backup

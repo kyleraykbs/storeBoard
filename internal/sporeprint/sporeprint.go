@@ -12,8 +12,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/user"
-	"strconv"
 	"time"
 )
 
@@ -35,15 +33,23 @@ func Socket() string {
 // Checker answers whether uid may do perm to store.
 type Checker func(uid int, perm, store string) bool
 
-// Agent is the Checker that asks the agent at socket.
+// Agent is the Checker that asks the agent at socket, for the person uid's
+// account is linked to.
 func Agent(socket string) Checker {
 	return func(uid int, perm, store string) bool {
-		u, err := user.LookupId(strconv.Itoa(uid))
-		if err != nil {
-			return false
-		}
-		return ask(socket, u.Username, perm, store)
+		person, err := Who(socket, uid)
+		return err == nil && person != "" && ask(socket, person, perm, store)
 	}
+}
+
+// Who is the person a Linux account of this machine is linked to, or "" for
+// nobody. An account with the same name as a person is not thereby theirs.
+func Who(socket string, uid int) (string, error) {
+	var out struct {
+		Person string `json:"person"`
+	}
+	err := call(socket, "who", map[string]int{"uid": uid}, &out)
+	return out.Person, err
 }
 
 // People is Agent for a person by Sporeprint name rather than a local uid:

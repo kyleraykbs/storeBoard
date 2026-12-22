@@ -145,6 +145,37 @@ rec {
     '';
   };
 
+  people = lib.mkOption {
+    type = lib.types.nullOr (
+      lib.types.submodule {
+        options = {
+          group = lib.mkOption {
+            type = lib.types.str;
+            example = "home";
+            description = "The group people's own stores sync in; this machine must be in it.";
+          };
+          logins = lib.mkOption {
+            type = lib.types.attrsOf lib.types.str;
+            default = { };
+            example = {
+              lain = "lain";
+            };
+            description = ''
+              Which person each Linux account of this machine is, where
+              Sporeprint does not say.
+            '';
+          };
+        };
+      }
+    );
+    default = null;
+    description = ''
+      Give people their own stores: a program running as someone's account may
+      ask for `user.<them>.<app>`, readable by that account alone, with no
+      declaration per app. Off when null.
+    '';
+  };
+
   groups = lib.mkOption {
     type = lib.types.attrsOf (
       lib.types.submodule {
@@ -449,6 +480,9 @@ rec {
     }
     // lib.optionalAttrs (cfg ? friends && cfg.friends != null) {
       friends = { listen = cfg.friends.listen; } // lib.optionalAttrs (cfg.friends.sporeprint != null) { sporeprint = cfg.friends.sporeprint; };
+    }
+    // lib.optionalAttrs (cfg ? people && cfg.people != null) {
+      people = { inherit (cfg.people) group; } // lib.optionalAttrs (cfg.people.logins != { }) { inherit (cfg.people) logins; };
     }
     # Both were options the daemon module exposed and this file never wrote,
     # so `backup.enable = true` and per-store permissions silently did

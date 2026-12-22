@@ -634,3 +634,16 @@
   one at its next renewal: nobody signs in again. Earlier entries keep the old name.
 - **Deploys together** with Sporeprint: an older storeboard looks for the old socket, and
   finding none allows owners and root only.
+
+## 2026-12-22 — People's own stores
+
+- **Decision (author's calls):** one store per person per app, and programs running as a
+  linked Linux account are let into that person's stores. This opens `POST /v1/stores`,
+  until now only for services and root, to people, for names of their own only.
+- **Mine:** the group is configured and off by default; the caller chooses nothing but the
+  app; the policy for learned stores leaves them out; unowned copies are sealed to root.
+- **Grants now follow the linked person** instead of the account's name. A machine whose
+  Sporeprint predates `who` grants nobody anything beyond owners and root.
+- **Not done:** two accounts opening one person's store on the same machine, taking over a
+  holder's sealed copy, and roots inside a home for anyone but its owner.
+- **Reversible:** yes - `people = null`; the files stay (invariant 1).

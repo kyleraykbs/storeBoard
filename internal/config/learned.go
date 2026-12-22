@@ -132,6 +132,11 @@ func (c *Config) LearnedMode(name string, subs map[string]Subscription) string {
 	if s, ok := subs[name]; ok && ValidSubscribe(s.Sync) {
 		return s.Sync
 	}
+	// A policy for shared stores says nothing about people's own: those come
+	// to a machine when their person uses them there.
+	if IsPersonal(name) {
+		return SubscribeOff
+	}
 	return c.SubscribeDefault()
 }
 
@@ -163,6 +168,9 @@ func (c *Config) WithLearned(offers map[string]Offer, subs map[string]Subscripti
 			continue
 		}
 		mode := c.LearnedMode(name, subs)
+		if IsPersonal(name) && mode == SubscribeOff && slices.Contains(o.Holders, c.Peer) {
+			mode = SyncLocal // a holder keeps it, whoever may read it here
+		}
 		if mode == SubscribeOff {
 			continue
 		}
