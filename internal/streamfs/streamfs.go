@@ -767,6 +767,14 @@ func (f *fileNode) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint3
 		return h, 0, 0
 	}
 	h.ra = newReadahead(f.fsys.fetcher, entry, f.fsys.cache)
+	if _, bad := f.fsys.missing.Load(entry.Blob); bad {
+		// Ask again: somebody may have it by now.
+		if _, errno := h.ra.read(ctx, make([]byte, 1), 0); errno == syscall.ENOENT {
+			h.ra.close()
+			return nil, 0, errno
+		}
+		f.fsys.missing.Delete(entry.Blob)
+	}
 	return h, 0, 0
 }
 
@@ -805,7 +813,11 @@ func (h *fileHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.Rea
 		if h.ra == nil {
 			return nil, syscall.EBADF
 		}
-		return h.ra.read(ctx, dest, off)
+		res, errno := h.ra.read(ctx, dest, off)
+		if errno == syscall.ENOENT {
+			h.fsys.missing.Store(h.entry.Blob, struct{}{})
+		}
+		return res, errno
 	}
 	size := h.getSize()
 	if off >= size {
@@ -1127,13 +1139,17 @@ const maxPendingInvalidations = 8192
 
 // FS is one mounted streamed store.
 type FS struct {
-	tree       *Tree
-	fetcher    Fetcher
-	mutator    Mutator
-	uid        uint32
-	gid        uint32
-	space      func() (total, free uint64)
-	cache      *Cache
+	tree    *Tree
+	fetcher Fetcher
+	mutator Mutator
+	uid     uint32
+	gid     uint32
+	space   func() (total, free uint64)
+	cache   *Cache
+	// missing holds the blobs a read found nobody has. The kernel tells a
+	// program EIO for any read that fails, whatever we answer (seen on 7.3);
+	// it does pass on why an open failed, so the next open says it.
+	missing    sync.Map
 	server     *fuse.Server
 	mountpoint string
 

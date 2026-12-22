@@ -173,8 +173,10 @@ func TestSeekUsesByteRanges(t *testing.T) {
 	}
 }
 
-// A read that the holder cannot satisfy fails with a code the caller can act
-// on, not a silent empty file.
+// A file nobody has the bytes of fails to read, not as a silent empty file.
+// Newer kernels report that first read as EIO whatever the mount answers, so
+// the mount says why when the file is opened again - and stops saying so once
+// somebody has it.
 func TestMissingBlobReportsNoSuchFile(t *testing.T) {
 	if !fuseAvailable() {
 		t.Skip("no /dev/fuse or fusermount on this host")
@@ -195,8 +197,18 @@ func TestMissingBlobReportsNoSuchFile(t *testing.T) {
 	if err == nil {
 		t.Fatal("reading a file with no holder copy succeeded")
 	}
-	if !errors.Is(err, syscall.ENOENT) {
-		t.Fatalf("err = %v, want ENOENT", err)
+	if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.EIO) {
+		t.Fatalf("first read = %v, want ENOENT, or the kernel's EIO", err)
+	}
+	if _, err := os.Open(filepath.Join(mnt, "gone.txt")); !errors.Is(err, syscall.ENOENT) {
+		t.Fatalf("opening it again = %v, want ENOENT", err)
+	}
+
+	fetcher.mu.Lock()
+	fetcher.bodies["absent"] = "abc"
+	fetcher.mu.Unlock()
+	if got, err := os.ReadFile(filepath.Join(mnt, "gone.txt")); err != nil || string(got) != "abc" {
+		t.Fatalf("after a holder has it: %q, %v", got, err)
 	}
 }
 
