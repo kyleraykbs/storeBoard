@@ -40,10 +40,9 @@ const (
 // cleanupPlan is what an explicit cleanup removes, in the form keepSet needs
 // to answer "and which blobs does that leave unreferenced".
 type cleanupPlan struct {
-	// history: stores whose versions are filtered by dropVersion.
+	// history: stores that lose the versions pick selects.
 	history map[string]bool
-	cutoff  time.Time // zero: any age
-	current bool
+	pick    versionPick
 	// orphans whose journal and history no longer count as references.
 	orphans map[string]bool
 }
@@ -52,28 +51,9 @@ func (p *cleanupPlan) dropsHistory(store string) bool {
 	return p != nil && p.history[store]
 }
 
-// dropMask marks which of a file's versions (chronological) a history
-// cleanup drops: everything recorded at or before cutoff (zero: any time),
-// except the current version of a file that still exists unless current is
-// set.
-func dropMask(versions []Version, cutoff time.Time, current bool) []bool {
-	out := make([]bool, len(versions))
-	last := len(versions) - 1
-	for i, v := range versions {
-		if !cutoff.IsZero() && time.Unix(0, v.Time).After(cutoff) {
-			continue
-		}
-		if i == last && !v.Deleted && !current {
-			continue
-		}
-		out[i] = true
-	}
-	return out
-}
-
-// Drop removes the versions dropMask selects and reports how many. A dry run
+// Drop removes the versions pick selects and reports how many. A dry run
 // counts without changing anything.
-func (h *History) Drop(cutoff time.Time, current, dry bool) (int, error) {
+func (h *History) Drop(pick versionPick, dry bool) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -82,7 +62,7 @@ func (h *History) Drop(cutoff time.Time, current, dry bool) (int, error) {
 	dropped := 0
 	kept := map[string][]Version{}
 	for path, versions := range h.byPath {
-		mask := dropMask(versions, cutoff, current)
+		mask := pick.mask(path, versions)
 		var out []Version
 		for i, v := range versions {
 			if mask[i] {
@@ -140,8 +120,8 @@ func refsFromHistoryPlanned(path string, refs map[string]bool, plan *cleanupPlan
 	if err != nil {
 		return err
 	}
-	for _, versions := range byPath {
-		mask := dropMask(versions, plan.cutoff, plan.current)
+	for path, versions := range byPath {
+		mask := plan.pick.mask(path, versions)
 		for i, v := range versions {
 			if !mask[i] && v.Blob != "" {
 				refs[v.Blob] = true
@@ -243,6 +223,24 @@ func (e *Engine) RunCleanup(req api.CleanupRequest, uid int) (api.CleanupResult,
 		cutoff = time.Now().Add(-d)
 	}
 
+	if req.What != CleanupHistory && (req.Deleted || len(req.Folders) > 0 || len(req.Except) > 0) {
+		return res, fmt.Errorf("only history cleanup takes folders or deleted files alone")
+	}
+	for _, list := range [][]string{req.Folders, req.Except} {
+		for i, f := range list {
+			list[i] = strings.TrimSuffix(f, "/")
+			if !validRel(list[i]) || list[i] == "." {
+				return res, fmt.Errorf("unsafe folder %q", f)
+			}
+		}
+	}
+	if !req.DryRun && req.What != "" {
+		if err := e.beginCleanup(req); err != nil {
+			return res, err
+		}
+		defer e.endCleanup()
+	}
+
 	switch req.What {
 	case "":
 		return res, fmt.Errorf("name what to clean: trash, history or orphans (the daemon expires both by their windows on its own)")
@@ -258,7 +256,7 @@ func (e *Engine) RunCleanup(req api.CleanupRequest, uid int) (api.CleanupResult,
 		if err != nil {
 			return res, err
 		}
-		plan := &cleanupPlan{history: map[string]bool{}, cutoff: cutoff, current: req.Current}
+		plan := &cleanupPlan{history: map[string]bool{}, pick: versionPick{cutoff: cutoff, current: req.Current, deleted: req.Deleted, folders: req.Folders, except: req.Except}}
 		for _, fs := range stores {
 			item := api.CleanupItem{Store: fs.name, What: req.What}
 			if req.What == CleanupTrash {
@@ -268,7 +266,7 @@ func (e *Engine) RunCleanup(req api.CleanupRequest, uid int) (api.CleanupResult,
 				}
 				item.Files, item.Bytes = e.emptyTrash(fs.name, until, req.DryRun)
 			} else {
-				n, err := e.dropHistory(fs, cutoff, req.Current, req.DryRun)
+				n, err := e.dropHistory(fs, plan.pick, req.DryRun)
 				if err != nil {
 					return res, fmt.Errorf("%s: %w", fs.name, err)
 				}
@@ -384,11 +382,11 @@ func (e *Engine) cleanupStores(names []string, uid int, what string) ([]*StoreSt
 
 // dropHistory drops a store's versions, in memory and on disk, or from the
 // file alone when backup is off for it now and the log is a leftover.
-func (e *Engine) dropHistory(fs *StoreState, cutoff time.Time, current, dry bool) (int, error) {
+func (e *Engine) dropHistory(fs *StoreState, pick versionPick, dry bool) (int, error) {
 	if fs.hist != nil {
-		n, err := fs.hist.Drop(cutoff, current, dry)
+		n, err := fs.hist.Drop(pick, dry)
 		if err == nil && n > 0 && !dry {
-			e.logger.Info("dropped recorded versions", "store", fs.name, "versions", n, "current", current)
+			e.logger.Info("dropped recorded versions", "store", fs.name, "versions", n, "current", pick.current)
 		}
 		return n, err
 	}
@@ -401,7 +399,7 @@ func (e *Engine) dropHistory(fs *StoreState, cutoff time.Time, current, dry bool
 		return 0, err
 	}
 	defer h.Close()
-	return h.Drop(cutoff, current, dry)
+	return h.Drop(pick, dry)
 }
 
 // finishCleanup reports the blobs the plan leaves unreferenced: counted for
@@ -415,7 +413,7 @@ func (e *Engine) finishCleanup(res api.CleanupResult, plan *cleanupPlan, dry boo
 		res.Blobs, res.BlobBytes = e.unreferenced(keep)
 		return res, nil
 	}
-	res.Blobs, res.BlobBytes = e.Collect()
+	res.Blobs, res.BlobBytes = e.collect(e.step)
 	return res, nil
 }
 

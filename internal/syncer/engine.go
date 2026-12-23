@@ -245,6 +245,10 @@ type Engine struct {
 	me      string
 	store   *store.Store
 
+	// freeing is the explicit cleanup under way, or how the last ended.
+	freeingMu sync.Mutex
+	freeing   api.CleanupProgress
+
 	mu sync.Mutex
 	// learnedChanged asks the daemon to rebuild with new offers (offers.go).
 	learnedChanged func()

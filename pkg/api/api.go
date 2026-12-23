@@ -286,6 +286,13 @@ type CleanupRequest struct {
 	// Current, for history, also drops each file's current version - the
 	// backup copy of the file as it is now.
 	Current bool `json:"current,omitempty"`
+	// Deleted, for history, drops only versions of files that are gone.
+	Deleted bool `json:"deleted,omitempty"`
+	// Folders, for history, limits it to what is in these, relative to the
+	// store (none: all of it).
+	Folders []string `json:"folders,omitempty"`
+	// Except, for history, leaves out what is in these folders.
+	Except []string `json:"except,omitempty"`
 	// Force, for orphans, forgets a store whose queue still holds unsent
 	// writes.
 	Force bool `json:"force,omitempty"`
@@ -401,4 +408,42 @@ type Doctor struct {
 	APIVersion int     `json:"apiVersion"`
 	Status     string  `json:"status"`
 	Checks     []Check `json:"checks"`
+}
+
+// CleanupProgress is how far an explicit cleanup is. TotalBytes is 0 while
+// what can go is still being worked out.
+type CleanupProgress struct {
+	Running    bool     `json:"running"`
+	What       string   `json:"what,omitempty"`
+	Stores     []string `json:"stores,omitempty"`
+	FreedBytes int64    `json:"freedBytes"`
+	TotalBytes int64    `json:"totalBytes"`
+}
+
+// HistoryBreakdown is what a store's old versions are, for choosing which to
+// drop: some folders, none inside another, and Rest for everything else.
+type HistoryBreakdown struct {
+	Store   string          `json:"store"`
+	Folders []HistoryFolder `json:"folders"`
+	Rest    HistoryFolder   `json:"rest"`
+}
+
+// HistoryFolder is one folder's old versions, by age.
+type HistoryFolder struct {
+	Path string `json:"path,omitempty"`
+	// MadeAgain: its name says programs fill it, and can again (build output,
+	// installed packages, caches).
+	MadeAgain bool          `json:"madeAgain,omitempty"`
+	Ages      []HistoryCell `json:"ages"`
+}
+
+// HistoryCell counts versions at least as old as OlderThan (empty: any age;
+// the same words CleanupRequest takes), and of those the ones of files that
+// are gone now.
+type HistoryCell struct {
+	OlderThan       string `json:"olderThan"`
+	Versions        int    `json:"versions"`
+	Bytes           int64  `json:"bytes"`
+	DeletedVersions int    `json:"deletedVersions"`
+	DeletedBytes    int64  `json:"deletedBytes"`
 }

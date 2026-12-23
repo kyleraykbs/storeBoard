@@ -216,6 +216,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/v1/doctor", s.handleDoctor)
 	mux.HandleFunc("/v1/debug/heap", s.handleHeap)
 	mux.HandleFunc("/v1/cleanup", s.handleCleanup)
+	mux.HandleFunc("GET /v1/cleanup/history", s.handleHistoryBreakdown)
+	mux.HandleFunc("GET /v1/cleanup/progress", s.handleCleanupProgress)
 	mux.HandleFunc("/v1/stores", s.handleRequestStore)
 	mux.HandleFunc("/v1/stores/", s.handleStore)
 	mux.HandleFunc("/v1/offers", s.handleOffers)
@@ -303,6 +305,27 @@ func (s *Server) handleHeap(w http.ResponseWriter, r *http.Request) {
 // handleCleanup: GET reports what there is to clean up (anyone may look,
 // as with space); POST runs one cleanup, which the engine authorizes per
 // store.
+// handleHistoryBreakdown: ?store=NAME, what its old versions are.
+func (s *Server) handleHistoryBreakdown(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("store")
+	if s.hiddenFrom(r)(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown store %q", name)})
+		return
+	}
+	b, err := s.engine.HistoryBreakdown(name)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, b)
+}
+
+func (s *Server) handleCleanupProgress(w http.ResponseWriter, r *http.Request) {
+	p := s.engine.CleanupProgress()
+	p.Stores = slices.DeleteFunc(p.Stores, s.hiddenFrom(r))
+	writeJSON(w, http.StatusOK, p)
+}
+
 func (s *Server) handleCleanup(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		st, err := s.engine.CleanupStatus()

@@ -196,6 +196,7 @@ and how much content that leaves unreferenced, then asks:
     storeboard cleanup trash Videos                # empty a store's trash now
     storeboard cleanup trash --older-than 2w       # every store you own
     storeboard cleanup history Projects            # every old version, whatever its age
+    storeboard cleanup history Projects --folder app/target --older-than 1w
     storeboard cleanup history Projects --current  # and the backup copy of each file as it is now
     storeboard cleanup orphans                     # asks about each store no longer in the config
 

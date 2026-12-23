@@ -183,13 +183,13 @@ func TestCleanupHistoryOlderThan(t *testing.T) {
 		{Time: now.Add(-time.Hour).UnixNano()},
 		{Time: now.Add(-30 * time.Minute).UnixNano()},
 	}
-	mask := dropMask(vs, now.Add(-24*time.Hour), false)
+	mask := versionPick{cutoff: now.Add(-24 * time.Hour)}.mask("f", vs)
 	if !mask[0] || mask[1] || mask[2] {
 		t.Fatalf("mask = %v, want only the 2-day-old version", mask)
 	}
 	// A deletion record is not a current file.
 	gone := []Version{{Time: now.Add(-48 * time.Hour).UnixNano(), Deleted: true}}
-	if !dropMask(gone, time.Time{}, false)[0] {
+	if !(versionPick{}).mask("f", gone)[0] {
 		t.Fatal("a deletion record was kept as current")
 	}
 }

@@ -63,7 +63,8 @@ Commands:
                   history, stores no longer in the config; changes nothing
   cleanup trash [STORE...] [--older-than DUR]
                   empty the trash now (all of it, or what is older)
-  cleanup history [STORE...] [--older-than DUR] [--current]
+  cleanup history [STORE...] [--older-than DUR] [--folder PATH]
+                  [--except PATH] [--deleted] [--current]
                   drop recorded versions; --current also drops the backup
                   copy of each file as it is now
   cleanup orphans [STORE...] [--force]
@@ -428,6 +429,10 @@ commands free space sooner.
   cleanup history [STORE...]
                             drop every old version, whatever its age
       --older-than DUR      only versions older than DUR
+      --folder PATH         only what is in this folder of the store; may be
+                            given more than once
+      --except PATH         nothing that is in this folder; likewise
+      --deleted             only versions of files that are gone now
       --current             also drop the backup copy of each file as it is
                             now (the file itself stays; it is just no longer
                             backed up until it changes)
@@ -450,7 +455,7 @@ DUR takes h/d/w/y units: 36h, 14d, 2w, 1y.
 // cleanup is planned first (a dry run at the daemon) and shown, then asked
 // about, unless --yes or --dry-run says otherwise.
 func cleanupCmd(ctx context.Context, configPath string, args []string, stdout, stderr io.Writer) error {
-	const use = "usage: storeboard cleanup [status|trash|history|orphans] [STORE...] [--older-than DUR] [--current] [--force] [--dry-run] [--yes] [--json]"
+	const use = "usage: storeboard cleanup [status|trash|history|orphans] [STORE...] [--older-than DUR] [--folder PATH] [--except PATH] [--deleted] [--current] [--force] [--dry-run] [--yes] [--json]"
 	var req api.CleanupRequest
 	jsonOut, yes := false, false
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") || args[0] == "status" {
@@ -501,6 +506,18 @@ func cleanupCmd(ctx context.Context, configPath string, args []string, stdout, s
 			req.Current = true
 		case arg == "--force":
 			req.Force = true
+		case arg == "--deleted":
+			req.Deleted = true
+		case arg == "--folder" && i+1 < len(args):
+			i++
+			req.Folders = append(req.Folders, args[i])
+		case arg == "--except" && i+1 < len(args):
+			i++
+			req.Except = append(req.Except, args[i])
+		case strings.HasPrefix(arg, "--except="):
+			req.Except = append(req.Except, strings.TrimPrefix(arg, "--except="))
+		case strings.HasPrefix(arg, "--folder="):
+			req.Folders = append(req.Folders, strings.TrimPrefix(arg, "--folder="))
 		case arg == "--older-than" && i+1 < len(args):
 			i++
 			req.OlderThan = args[i]

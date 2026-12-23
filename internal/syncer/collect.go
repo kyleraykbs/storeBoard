@@ -59,7 +59,7 @@ func (e *Engine) keepSetFor(plan *cleanupPlan) (map[string]bool, error) {
 				for i, v := range versions {
 					chrono[len(versions)-1-i] = v
 				}
-				mask = dropMask(chrono, plan.cutoff, plan.current)
+				mask = plan.pick.mask(path, chrono)
 			}
 			for i, v := range versions {
 				if mask != nil && mask[len(versions)-1-i] {
@@ -135,24 +135,33 @@ func (e *Engine) keepSetFor(plan *cleanupPlan) (map[string]bool, error) {
 	return keep, nil
 }
 
-func (e *Engine) Collect() (removed int, freed int64) {
+func (e *Engine) Collect() (removed int, freed int64) { return e.collect(func(int64, int64) {}) }
+
+// collect is Collect, telling step how much is freed of how much will be.
+func (e *Engine) collect(step func(freed, total int64)) (removed int, freed int64) {
 	keep, err := e.keepSet()
 	if err != nil {
 		e.logger.Warn(err.Error())
 		return 0, 0
 	}
 
-	// The store: <root>/<ab>/<cd>/<sum>, so the blob's name is its hash.
+	// The store: <root>/<ab>/<cd>/<sum>, so the blob's name is its hash. All
+	// of it is found first, so whoever waits can see how far along it is.
+	type loose struct {
+		path string
+		size int64
+	}
+	var all []loose
+	var total int64
 	storeDir := filepath.Join(e.dataDir, "store")
 	for _, ab := range listDir(storeDir) {
-		abPath := filepath.Join(storeDir, ab)
-		for _, cd := range listDir(abPath) {
-			cdPath := filepath.Join(abPath, cd)
-			for _, sum := range listDir(cdPath) {
+		for _, cd := range listDir(filepath.Join(storeDir, ab)) {
+			dir := filepath.Join(storeDir, ab, cd)
+			for _, sum := range listDir(dir) {
 				if keep[sum] {
 					continue
 				}
-				p := filepath.Join(cdPath, sum)
+				p := filepath.Join(dir, sum)
 				fi, err := os.Stat(p)
 				if err != nil || fi.IsDir() {
 					continue
@@ -160,19 +169,27 @@ func (e *Engine) Collect() (removed int, freed int64) {
 				if time.Since(fi.ModTime()) < recentBlob {
 					continue // possibly in flight: a peer may be mid-transfer
 				}
-				if err := os.Remove(p); err != nil {
-					e.logger.Warn("collector: blob not removed", "blob", sum, "error", err)
-					continue
-				}
-				removed++
-				freed += fi.Size()
-			}
-			if rest, err := os.ReadDir(cdPath); err == nil && len(rest) == 0 {
-				_ = os.Remove(cdPath)
+				all = append(all, loose{p, fi.Size()})
+				total += fi.Size()
 			}
 		}
-		if rest, err := os.ReadDir(abPath); err == nil && len(rest) == 0 {
-			_ = os.Remove(abPath)
+	}
+	for _, b := range all {
+		// Looked at again: finding them all took a while, and one written
+		// anew since then may be in flight.
+		if fi, err := os.Stat(b.path); err != nil || time.Since(fi.ModTime()) < recentBlob {
+			continue
+		}
+		if err := os.Remove(b.path); err != nil {
+			e.logger.Warn("collector: blob not removed", "blob", filepath.Base(b.path), "error", err)
+			continue
+		}
+		removed++
+		freed += b.size
+		step(freed, total)
+		// Its two directories, if that emptied them: rmdir refuses otherwise.
+		if dir := filepath.Dir(b.path); os.Remove(dir) == nil {
+			_ = os.Remove(filepath.Dir(dir))
 		}
 	}
 	if removed > 0 {
