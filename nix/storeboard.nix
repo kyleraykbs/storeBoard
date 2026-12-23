@@ -196,13 +196,34 @@ in
     };
 
 	systemd.tmpfiles.rules = [
-	  # Preserve an existing store-root owner; the daemon repairs it from
-	  # the parent directory on startup.
-	  "d ${cfg.root} 0755 - - -"
-	  "d ${cfg.dataDir} 0750 ${cfg.user} ${cfg.group} -"
 	]
 	# Sign-ins to other grids (peers with signIn).
 	++ map (d: "d ${d} 0700 ${cfg.user} - -") signInDirs;
+
+    # The root and the data folder, when missing. Not tmpfiles: it refuses to
+    # make a folder of root's inside someone's home, which left a new machine
+    # with its root there without a daemon. What exists is never touched.
+    systemd.services.storeboard-folders = {
+      description = "Storeboard's folders";
+      requiredBy = [ "storeboard.service" ];
+      before = [ "storeboard.service" ];
+      unitConfig.RequiresMountsFor = [ cfg.root cfg.dataDir ];
+      serviceConfig.Type = "oneshot";
+      script = ''
+        root=${lib.escapeShellArg cfg.root}
+        data=${lib.escapeShellArg cfg.dataDir}
+        if [ ! -e "$root" ]; then
+          mkdir -p "$(dirname "$root")"
+          mkdir -m 0755 "$root"
+          chown -h --reference="$(dirname "$root")" "$root"
+        fi
+        if [ ! -e "$data" ]; then
+          mkdir -p "$(dirname "$data")"
+          mkdir -m 0750 "$data"
+          chown -h ${lib.escapeShellArg "${cfg.user}:${cfg.group}"} "$data"
+        fi
+      '';
+    };
 
     systemd.services.storeboard = {
       description = "Storeboard sync daemon";
@@ -217,8 +238,8 @@ in
         Restart = "on-failure";
         RestartSec = 2;
         # No StateDirectory: the state directory is cfg.dataDir, which lives
-        # under the store root. tmpfiles creates both before the unit starts,
-        # so WorkingDirectory and ReadWritePaths resolve.
+        # under the store root. storeboard-folders creates both before the
+        # unit starts, so WorkingDirectory and ReadWritePaths resolve.
 
         # The CLI runs as an arbitrary user, so the socket's directory is
         # traversable; the socket file's own mode is the daemon's to set.

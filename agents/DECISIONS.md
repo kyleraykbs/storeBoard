@@ -708,3 +708,11 @@
   as a folder someone made. Other machines remove theirs when the deletion arrives, as before.
 - **Limit:** which folders are waiting is kept in memory only. After a restart in those ten
   minutes, such a folder counts as one someone made, and stays.
+
+## 2026-12-22 — The module makes its own folders
+
+- **Was broken:** on a new machine with the storage root in someone's home, the daemon never
+  started. systemd-tmpfiles made the root as root's, then refused to make `.storeboard` in it
+  ("unsafe path transition"). Machines that already had both folders did not notice.
+- **Decision:** a oneshot, `storeboard-folders`, makes the root (owned as its parent is) and the
+  data folder when they are missing, and touches nothing that exists.
