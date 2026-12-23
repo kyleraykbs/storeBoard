@@ -134,11 +134,20 @@ func (e *Engine) handleWantErr(peer string, fr *frame) {
 		slot string
 	}
 	var retries []retry
+	// The bytes may be here after all, kept for an older version or another
+	// path, with the peer that announced them only streaming the store: it was
+	// asked, and refused, for ever, while the file stayed missing here.
+	var here []*pending
+	have := e.store.Has(fr.Blob)
 	e.mu.Lock()
 	for _, conflict := range []bool{false, true} {
 		slot := wantSlot(fr.Blob, conflict)
 		p := e.wantLocked(fs.name, fr.Path, slot)
 		if p == nil || p.peer != peer {
+			continue
+		}
+		if have {
+			here = append(here, e.takeWantLocked(fs.name, fr.Path, slot))
 			continue
 		}
 		next := ""
@@ -160,6 +169,10 @@ func (e *Engine) handleWantErr(peer string, fr *frame) {
 		retries = append(retries, retry{to: next, slot: slot})
 	}
 	e.mu.Unlock()
+	if len(here) > 0 {
+		e.applyFromStore(fs, here)
+		return
+	}
 	if len(retries) == 0 {
 		e.logger.Info("no reachable peer holds the wanted version", "store", fs.name, "path", fr.Path, "blob", fr.Blob, "refused", peer)
 		return
@@ -169,6 +182,28 @@ func (e *Engine) handleWantErr(peer string, fr *frame) {
 			e.logger.Debug("want", "peer", r.to, "error", err)
 		}
 	}
+}
+
+// applyFromStore puts wanted versions whose bytes the content store has in
+// place, off the frame worker as a finished transfer is: the file may be large.
+func (e *Engine) applyFromStore(fs *StoreState, wants []*pending) {
+	select {
+	case e.finishQueue <- struct{}{}:
+	case <-e.closed:
+		return
+	}
+	e.finishWG.Add(1)
+	go func() {
+		defer e.finishWG.Done()
+		defer func() { <-e.finishQueue }()
+		select {
+		case e.finishSem <- struct{}{}:
+		case <-e.closed:
+			return
+		}
+		defer func() { <-e.finishSem }()
+		e.applyWants(fs, wants)
+	}()
 }
 
 // openBlobFor finds the bytes of one version: the content store, the queue,

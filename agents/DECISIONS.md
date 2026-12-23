@@ -716,3 +716,11 @@
   ("unsafe path transition"). Machines that already had both folders did not notice.
 - **Decision:** a oneshot, `storeboard-folders`, makes the root (owned as its parent is) and the
   data folder when they are missing, and touches nothing that exists.
+
+## 2026-12-22 — A refused version may be here already
+
+- **Was broken:** a holder missing a file asked the peer that announced it, which only streams the
+  store and has no bytes. It was refused, for ever, though the holder's own content store had them
+  (kept for history). The file stayed missing on the holder.
+- **Decision:** when a peer has no copy, the holder looks in its own content store before asking
+  the next one, and puts the file in place from there.

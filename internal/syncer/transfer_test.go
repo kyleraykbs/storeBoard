@@ -244,3 +244,28 @@ func TestEditConcurrentWithDeleteIsFetchedToWin(t *testing.T) {
 		t.Fatalf("x.txt = %q", got)
 	}
 }
+
+// A version whose bytes are here already, kept for history, is put in place
+// from them when the peer announcing it has none (it streams the store).
+func TestRefusedContentAlreadyHereIsUsed(t *testing.T) {
+	n := mkNode(t, "a", "b", "127.0.0.1:1", "127.0.0.1:2")
+	n.prepareAll()
+	defer n.eng.Close()
+	const body = "kept here all along"
+	sum := storeBytes(t, n.eng, body)
+	n.eng.mu.Lock()
+	n.eng.sends["b"] = &pathGateSender{}
+	n.eng.mu.Unlock()
+
+	ent := &Entry{Path: "sub/back.txt", Blob: sum, Size: int64(len(body)), MTime: 1e18, Mode: 0o644, VV: map[string]uint64{"b": 1}}
+	n.eng.request("b", n.store("docs"), ent, &pending{entry: ent})
+	n.eng.handleWantErr("b", &frame{Type: "wantErr", Store: "docs", Path: ent.Path, Blob: sum, Code: wantMissing})
+	n.eng.finishWG.Wait()
+	got, err := os.ReadFile(filepath.Join(n.root("docs"), ent.Path))
+	if err != nil || string(got) != body {
+		t.Fatalf("read %q, %v", got, err)
+	}
+	if n.eng.isWanted("docs", ent.Path) {
+		t.Fatal("still waiting for bytes that are here")
+	}
+}
