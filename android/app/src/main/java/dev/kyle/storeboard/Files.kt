@@ -107,11 +107,16 @@ fun StoresPage(snap: Snap, ui: Ui, act: Act, modifier: Modifier, onOpen: (String
     Page(modifier) {
         MainSwitch(snap, ui, act)
         Status(ui, snap)
-        val (mine, others) = snap.stores.partition { it.carried || it.mode != "off" }
+        val (mine, rest) = snap.stores.partition { it.carried || it.mode != "off" }
+        // A program's own store is called program.what: nothing in it is for people to open.
+        val (programs, others) = rest.partition { '.' in it.name }
         Group("On this phone", rows = mine.map { st ->
             { s -> Item(s, st.name, st.line, if (st.mode == "local" || st.holder) Icons.Rounded.PhoneAndroid else Icons.Rounded.CloudQueue, tint = MaterialTheme.colorScheme.primary, chevron = true, onClick = { if (st.carried) onOpen(st.name) else about = st.name }) }
         })
         Group("Also yours", if (mine.isEmpty()) "Stream one to open its files from here, or keep it on the phone for when you're offline." else "", others.map { st ->
+            { s -> Item(s, st.name, st.line, Icons.Rounded.Inventory2, chevron = true, onClick = { about = st.name }) }
+        })
+        Group("Used by programs", rows = programs.map { st ->
             { s -> Item(s, st.name, st.line, Icons.Rounded.Inventory2, chevron = true, onClick = { about = st.name }) }
         })
         if (snap.running && snap.stores.isEmpty()) {
@@ -203,6 +208,7 @@ fun FolderScreen(at: String, snap: Snap, ui: Ui, act: Act, snack: SnackbarHostSt
     var adding by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
+    var hidden by rememberSaveable(at) { mutableStateOf(false) }
     // The engine keeps the tree in memory, so reading it again is cheap; what
     // others change shows up while the folder is open.
     LaunchedEffect(at, snap, Outbox.changes) {
@@ -244,17 +250,22 @@ fun FolderScreen(at: String, snap: Snap, ui: Ui, act: Act, snack: SnackbarHostSt
                 find?.let { OutlinedTextField(it, { v -> find = v }, Modifier.fillMaxWidth().padding(bottom = 8.dp), label = { Text("Find in this folder") }, singleLine = true) }
             }
             val all = entries
-            val shown = all?.filter { find.isNullOrBlank() || it.name.contains(find!!.trim(), ignoreCase = true) }
+            // Names with a dot in front are for programs: out of the way, one press from here, and always found.
+            val dots = all?.count { it.name.startsWith(".") } ?: 0
+            val shown = all?.filter { if (find.isNullOrBlank()) hidden || !it.name.startsWith(".") else it.name.contains(find!!.trim(), ignoreCase = true) }
             when {
                 shown == null && why.isNotEmpty() -> Blank(Icons.Rounded.Folder, "Can't open this folder", if (snap.running) why else "Storeboard is off or still starting.")
                 shown == null -> {}
                 all.isEmpty() -> Blank(Icons.Rounded.Folder, "Nothing here yet", "Add files from this phone, or share them here from any app.")
-                shown.isEmpty() -> Blank(Icons.Rounded.Search, "No match", "Nothing in this folder is called that.")
+                shown.isEmpty() && !find.isNullOrBlank() -> Blank(Icons.Rounded.Search, "No match", "Nothing in this folder is called that.")
                 else -> LazyColumn(Modifier.fillMaxSize(), rememberLazyListState(), PaddingValues(16.dp, 4.dp, 16.dp, 104.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     itemsIndexed(shown, key = { _, e -> e.path }) { i, e ->
                         val top = if (i == 0) 22.dp else 5.dp
                         val bottom = if (i == shown.lastIndex) 22.dp else 5.dp
                         EntryRow(RoundedCornerShape(top, top, bottom, bottom), e) { if (e.dir) onOpen(e.id) else picked = e }
+                    }
+                    if (dots > 0 && find.isNullOrBlank()) item(key = "/hidden") {
+                        TextButton({ hidden = !hidden }, Modifier.padding(top = 8.dp)) { Text(if (hidden) "Hide names that start with a dot" else "Show ${if (dots == 1) "1 hidden item" else "$dots hidden items"}") }
                     }
                 }
             }

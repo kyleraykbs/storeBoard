@@ -84,7 +84,7 @@ fun SettingsPage(snap: Snap, ui: Ui, act: Act, modifier: Modifier) {
             { s -> Item(s, "Log", "What Storeboard has been doing", Icons.AutoMirrored.Rounded.Article, chevron = true, onClick = { open = Open.Log }) },
         ))
         Text(
-            "Storeboard ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName}" + (if (snap.version.isNotEmpty()) " · ${snap.version}" else "") + if (snap.me.isNotEmpty()) "\nThis phone is ${snap.me}" else "",
+            "Storeboard ${ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName}" + (if (snap.version.isNotEmpty()) " · ${snap.version}" else "") + if (snap.me.isNotEmpty()) "\nYour other machines call this phone “${snap.me}”" else "",
             Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

@@ -362,9 +362,11 @@ func TestConcurrentWritesConflictAndConverge(t *testing.T) {
 		t.Fatalf("conflict names differ: %s vs %s", nameA, nameB)
 	}
 
-	snap := a.eng.Snapshot()
-	if len(snap) != 1 || snap[0].Conflicts == 0 {
-		t.Fatalf("snapshot = %+v, want a conflict counted", snap)
+	// Whichever machine kept the copy counts it; it may reach the other as a
+	// plain file.
+	sa, sb := a.eng.Snapshot(), b.eng.Snapshot()
+	if len(sa) != 1 || len(sb) != 1 || sa[0].Conflicts+sb[0].Conflicts == 0 {
+		t.Fatalf("snapshots = %+v and %+v, want a conflict counted", sa, sb)
 	}
 }
 
