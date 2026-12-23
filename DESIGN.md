@@ -349,7 +349,8 @@ Holders are declared on a group (`holders`) or a store (its own list wins).
   other machine holds in full. It is thinned by a fixed schedule, by
   when each version was replaced: the last one replaced in each hour for a
   day, in each day for a week, in each week for a month, in each month for a
-  year, in each year beyond — and nothing replaced longer ago than the keep
+  year, in each year beyond, with those slots 2 to 16 times as long for files
+  over 10 MB to 10 GB — and nothing replaced longer ago than the keep
   window (`backup.keep`, default one year). The current version of a file is
   never dropped. A store that is streamed on a machine
   keeps no history there. The retention policy and the content collector are

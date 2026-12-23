@@ -111,7 +111,9 @@ func readHistoryFile(path string) (map[string][]Version, error) {
 		if json.Unmarshal(sc.Bytes(), &rec) != nil {
 			continue
 		}
-		out[rec.Path] = append(out[rec.Path], rec.Version)
+		if vs, ok := addVersion(out[rec.Path], rec.Version); ok {
+			out[rec.Path] = vs
+		}
 	}
 	return out, sc.Err()
 }

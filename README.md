@@ -171,10 +171,14 @@ from another machine is about to replace or delete a file, the one that is
 here is copied first, and only then replaced. What you change on this machine
 yourself is not copied here: the machines it reaches keep what it replaced.
 For a store no other machine holds in full, `backup.own = true` keeps those
-versions too. Retention thins the record the
-standard way, by when each version was replaced: the last one replaced in each
+versions too. Retention keeps fewer the
+further back they go, by when each version was replaced: the last one in each
 hour for a day, each day for a week, each week for a month, each month for a
-year, each year beyond — and nothing replaced longer ago than the window. A
+year, each year beyond — and nothing replaced longer ago than the window. The
+bigger the file, the fewer: those steps are 2 times as long from 10 MB, 4 from
+100 MB, 8 from 1 GB and 16 from 10 GB. Of a file that changes all the time
+that is about 45 copies over a year when it is small, 25 of a large photo, 15
+of a video and 7 of a disk image of 50 GB. A
 file's current version is never dropped. A store this
 machine streams keeps no history: its versions belong to the machine
 that holds the content, which is what lets one declaration be right everywhere.

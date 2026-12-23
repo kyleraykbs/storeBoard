@@ -11,12 +11,16 @@ import (
 	"codeberg.org/kyleraykbs/storeboard/internal/store"
 )
 
+// midSlot is late in an hour: slots are fixed in time, so whether two
+// versions share one depends on the clock.
+var midSlot = time.Date(2026, 6, 15, 12, 55, 0, 0, time.UTC)
+
 // The thinning schedule, as a table: hours inside a day, days inside a week,
 // weeks inside a month, months inside a year, years beyond — and the newest
 // version of every file, always. A version's age is how long ago it was
 // replaced, which is when the next version was recorded.
 func TestKeepMaskThinsBySchedule(t *testing.T) {
-	now := time.Now()
+	now := midSlot
 	at := func(age time.Duration) Version { return Version{Time: now.Add(-age).UnixNano()} }
 	h := time.Hour
 	d := 24 * h
@@ -63,7 +67,7 @@ func TestKeepMaskThinsBySchedule(t *testing.T) {
 // whatever the schedule would say - counted from when a version was
 // replaced.
 func TestKeepMaskHonoursTheDeadline(t *testing.T) {
-	now := time.Now()
+	now := midSlot
 	keep := 90 * 24 * time.Hour
 	versions := []Version{
 		{Time: now.Add(-120 * 24 * time.Hour).UnixNano()}, // replaced 100d ago
@@ -83,7 +87,7 @@ func TestKeepMaskHonoursTheDeadline(t *testing.T) {
 // corrupted copy arriving from a peer - keeps its last good version: it was
 // replaced just now, whenever it was written.
 func TestKeepMaskKeepsTheVersionJustReplaced(t *testing.T) {
-	now := time.Now()
+	now := midSlot
 	vs := []Version{
 		{Time: now.Add(-2 * 365 * 24 * time.Hour).UnixNano(), Blob: "good"},
 		{Time: now.Add(-time.Minute).UnixNano(), Blob: "corrupt"},

@@ -685,3 +685,15 @@
   kept, and the next version takes its place. A restore first keeps what it replaces.
 - **What was kept before stays** until it expires or someone frees it.
 - **Reversible:** yes, `backup.own = true`.
+
+## 2026-12-22 — Thinning: slots fixed in time, and wider for bigger files
+
+- **Was broken:** slots were counted back from now, so they moved along with it: each version
+  entering "yesterday" pushed out the one before, and nothing got older than that. Of a file
+  changed every half hour for 400 days two copies were left, the oldest two hours old. And an
+  age came from the next version still there, so thinning made what was before it younger.
+- **Decision:** slots are fixed stretches of time, and a version remembers when it was replaced
+  (`replaced`; older logs take it from the next version, as before).
+- **Bigger, fewer:** (from the user) the slots are 2, 4, 8, 16 times as long from 10 MB, 100 MB,
+  1 GB, 10 GB. Every size still has copies from all through the window.
+- **Reversible:** the size steps are one function (`sparseness`).

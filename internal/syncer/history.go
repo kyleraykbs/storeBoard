@@ -25,6 +25,9 @@ type Version struct {
 	// Loose: only a note of how the file is now; no copy of it is kept. The
 	// next version takes its place, unless a copy was made first.
 	Loose bool `json:"loose,omitempty"`
+	// Replaced is when the next version took its place (0: it is the last).
+	// Written down, because the next one may be thinned away before it.
+	Replaced int64 `json:"replaced,omitempty"`
 }
 
 // History is a store's version log: an append-only NDJSON file under the
@@ -178,6 +181,9 @@ func addVersion(vs []Version, v Version) ([]Version, bool) {
 		vs[last] = v
 		return vs, true
 	}
+	if prev.Replaced == 0 {
+		vs[last].Replaced = v.Time
+	}
 	return append(vs, v), true
 }
 
@@ -246,8 +252,9 @@ func (h *History) Prune(now time.Time) []string {
 // keepMask decides, for a file's versions in chronological order, which to
 // keep: of the versions replaced in each hour, the last, for a day; in each
 // day for a week, each week for a month, each month for a year, each year
-// beyond — and nothing replaced longer ago than keep. A version's age is
-// how long ago it was replaced. The current version is always kept.
+// beyond — and nothing replaced longer ago than keep. The bigger a version,
+// the wider those slots (sparseness). A version's age is how long ago it was
+// replaced. The current version is always kept.
 func keepMask(versions []Version, now time.Time, keep time.Duration) []bool {
 	out := make([]bool, len(versions))
 	if len(versions) == 0 {
@@ -282,14 +289,18 @@ func keepMask(versions []Version, now time.Time, keep time.Duration) []bool {
 		// peer, say) lost its last good version at the next prune; and the
 		// version just replaced shared the current one's hour bucket and
 		// was thinned away within the hour.
-		age := now.Sub(time.Unix(0, versions[i+1].Time))
+		replaced := v.Replaced
+		if replaced == 0 {
+			replaced = versions[i+1].Time
+		}
+		age := now.Sub(time.Unix(0, replaced))
 		switch {
 		case age < 0:
 			out[i] = true // clock skew: keep rather than throw away
 		case age > keep:
 			out[i] = false // past the deadline, whatever the schedule says
 		default:
-			key := bucketKey(age)
+			key := bucketKey(replaced, age, sparseness(v.Size))
 			if !seen[key] {
 				seen[key] = true
 				out[i] = true
@@ -299,22 +310,41 @@ func keepMask(versions []Version, now time.Time, keep time.Duration) []bool {
 	return out
 }
 
-// bucketKey names the retention bucket an age falls in. Finer buckets apply
-// close in (hours, then days, weeks, months), coarser ones far out (years).
-func bucketKey(age time.Duration) string {
-	h := int64(age.Hours())
+// bucketKey names the slot a version falls in: finer ones close in (hours,
+// then days, weeks, months), coarser ones far out (years). Slots are fixed in
+// time, not counted back from now: in a slot that moves along with now, every
+// version would be pushed out by the next before it could grow old.
+func bucketKey(replaced int64, age time.Duration, sparse int64) string {
+	const day = 24 * time.Hour
+	tier, width := "y", 365*day
 	switch {
-	case h < 24:
-		return fmt.Sprintf("h%d", h)
-	case h < 24*7:
-		return fmt.Sprintf("d%d", h/24)
-	case h < 24*28:
-		return fmt.Sprintf("w%d", h/(24*7))
-	case h < 24*365:
-		return fmt.Sprintf("m%d", h/(24*30))
-	default:
-		return fmt.Sprintf("y%d", h/(24*365))
+	case age < day:
+		tier, width = "h", time.Hour
+	case age < 7*day:
+		tier, width = "d", day
+	case age < 28*day:
+		tier, width = "w", 7*day
+	case age < 365*day:
+		tier, width = "m", 30*day
 	}
+	return fmt.Sprintf("%s%d/%d", tier, sparse, replaced/(int64(width)*sparse))
+}
+
+// sparseness is how many times wider the slots are for a version of this
+// size: about 45 small ones are kept over a year, and a handful of huge ones.
+func sparseness(size int64) int64 {
+	const mb = 1_000_000
+	switch {
+	case size <= 10*mb:
+		return 1
+	case size <= 100*mb:
+		return 2
+	case size <= 1000*mb:
+		return 4
+	case size <= 10_000*mb:
+		return 8
+	}
+	return 16
 }
 
 // rewriteLocked rewrites the log from the in-memory view: temp file, fsync,
