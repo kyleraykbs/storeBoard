@@ -32,8 +32,8 @@ func TestKeepMaskThinsBySchedule(t *testing.T) {
 		at(400 * d), // 1: replaced 370d ago: dropped
 		at(370 * d), // 2: replaced 300d ago: month bucket m10, kept
 		at(300 * d), // 3: replaced 200d ago: m6, kept
-		at(200 * d), // 4: replaced 60d ago: m2, kept
-		at(60 * d),  // 5: replaced 40d ago: m1, kept
+		at(200 * d), // 4: replaced 80d ago: another month, kept
+		at(80 * d),  // 5: replaced 40d ago: a month of its own, kept
 		at(40 * d),  // 6: replaced 20d ago: w2, kept
 		at(20 * d),  // 7: replaced 10d ago: w1, kept
 		at(10 * d),  // 8: replaced 6d ago: d6, kept
@@ -248,6 +248,7 @@ func TestCollectFreesOnlyUnreferencedContent(t *testing.T) {
 	vs := fs.hist.byPath["old.txt"]
 	vs[0].Time = time.Now().Add(-9 * time.Hour).UnixNano()
 	vs[1].Time = time.Now().Add(-8 * time.Hour).UnixNano()
+	vs[0].Replaced = vs[1].Time
 	fs.hist.byPath["old.txt"] = vs
 	fs.hist.mu.Unlock()
 
