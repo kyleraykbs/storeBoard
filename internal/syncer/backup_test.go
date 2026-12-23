@@ -118,7 +118,7 @@ func mkBackupNode(t *testing.T, syncType, keep string) *node {
 		"docs": {Group: "g", Sync: syncType},
 	})
 	n.eng.Close()
-	n.cfg.Backup = &config.Backup{Enable: true, Keep: keep}
+	n.cfg.Backup = &config.Backup{Enable: true, Keep: keep, Own: true}
 	n.eng = newEngine(t, n.cfg, n.log)
 	n.prepareAll()
 	return n

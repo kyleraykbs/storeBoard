@@ -199,7 +199,7 @@ func (e *Engine) scan(fs *StoreState, tombstones bool) ([]*Entry, error) {
 		// there (a kept version, or a streamed store with no tree of its
 		// own). Copying every local file into the store and then deleting the
 		// copy would double the write for no gain.
-		if e.wantsBlob(fs, rel, sum) && !e.store.Has(sum) {
+		if fs.hist != nil && fs.keepOwn && !e.store.Has(sum) {
 			stored, aerr := e.adoptFile(path, sum)
 			if aerr != nil {
 				return aerr
@@ -231,7 +231,7 @@ func (e *Engine) scan(fs *StoreState, tombstones bool) ([]*Entry, error) {
 		if err := fs.db.Put(ent); err != nil {
 			return err
 		}
-		e.record(fs, ent)
+		e.recordNow(fs, ent)
 		changed = append(changed, ent)
 		return nil
 	})
@@ -331,7 +331,7 @@ func (e *Engine) scan(fs *StoreState, tombstones bool) ([]*Entry, error) {
 		// bare `backup restore` brings back.
 		gone := ent.clone()
 		gone.Deleted = true
-		e.record(fs, gone)
+		e.recordNow(fs, gone)
 		changed = append(changed, tomb)
 		// A directory exists because it held a file; once that file is gone
 		// the directory goes too. A directory the user made is recorded as a
@@ -509,7 +509,7 @@ func (e *Engine) tombstoneEntry(fs *StoreState, ent *Entry) *Entry {
 	if !ent.Dir {
 		gone := ent.clone()
 		gone.Deleted = true
-		e.record(fs, gone)
+		e.recordNow(fs, gone)
 	}
 	return tomb
 }

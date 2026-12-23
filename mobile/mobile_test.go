@@ -28,7 +28,7 @@ func TestEmbeddedDaemon(t *testing.T) {
   "socket": "` + filepath.Join(dir, "unused.sock") + `",
   "groups": { "kyle": { "peers": ["phone"] } },
   "stores": { "documents": { "group": "kyle" } },
-  "backup": { "enable": true, "keep": "1y" }
+  "backup": { "enable": true, "keep": "1y", "own": true }
 }`
 
 	d, err := Start(cfg, filepath.Join(dir, "storeboard.log"))

@@ -164,6 +164,11 @@ type Backup struct {
 	// Keep is how long a version may live, as a duration with h/d/w/y units
 	// ("1y", "90d", "36h"). Empty means one year.
 	Keep string `json:"keep,omitempty"`
+	// Own also keeps the versions this machine's own changes replace. Without
+	// it a version is kept when a change from another machine replaces or
+	// deletes it, and the changes made here are kept by the machines they
+	// reach.
+	Own bool `json:"own,omitempty"`
 	// Stores opts individual stores out by id.
 	Stores map[string]bool `json:"stores,omitempty"`
 }

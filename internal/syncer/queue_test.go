@@ -234,7 +234,7 @@ func TestStreamedStoreForwardsVersionsAndRestore(t *testing.T) {
 	epA, epB := twoEndpoints(t)
 	store := map[string]config.Store{"docs": {Group: "g"}}
 	a := newNode(t, "a", "b", epA, epB, "", store)
-	a.cfg.Backup = &config.Backup{Enable: true}
+	a.cfg.Backup = &config.Backup{Enable: true, Own: true}
 	if err := a.cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}

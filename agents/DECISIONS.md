@@ -671,3 +671,17 @@
   half an hour. The phone says when its network changed (`Redial`).
 - **Compatible:** a peer without the field is pinged every 30 s as before.
 - **Reversible:** yes.
+
+## 2026-12-22 — A version is kept when another machine's change replaces it
+
+- **Decision:** (from the user) before a file that arrived replaces or deletes the one here, that
+  one is copied into the history; a machine's own changes copy nothing. `backup.own` is the
+  opt-in for keeping those as well.
+- **Why:** every rebuild of every project was being kept: 334,000 versions and 79 GB on one PC,
+  a second copy of each new file, and an fsync for each while scanning.
+- **Nothing is lost between machines:** a change made on one is kept by each machine it reaches.
+  A store held in full by one machine alone has no history unless it sets `backup.own`.
+- **How:** the log notes how a file is now without a copy (`loose`) only where older versions are
+  kept, and the next version takes its place. A restore first keeps what it replaces.
+- **What was kept before stays** until it expires or someone frees it.
+- **Reversible:** yes, `backup.own = true`.

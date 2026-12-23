@@ -65,7 +65,7 @@ func (e *Engine) keepSetFor(plan *cleanupPlan) (map[string]bool, error) {
 				if mask != nil && mask[len(versions)-1-i] {
 					continue
 				}
-				if v.Blob != "" {
+				if v.Blob != "" && !v.Loose {
 					keep[v.Blob] = true
 				}
 			}
@@ -311,6 +311,9 @@ func (e *Engine) Restore(name string, uid int, path, blob string, at time.Time, 
 		return api.RestoreResult{}, fmt.Errorf("no recorded versions of %q", path)
 	}
 	pick := versions[0]
+	if pick.Loose && len(versions) > 1 {
+		pick = versions[1] // the last one a copy was kept of
+	}
 	if blob != "" {
 		found := false
 		for _, v := range versions {
@@ -338,6 +341,9 @@ func (e *Engine) Restore(name string, uid int, path, blob string, at time.Time, 
 	if pick.Blob == "" {
 		return api.RestoreResult{}, fmt.Errorf("the recorded version of %q holds no content", path)
 	}
+	if pick.Loose {
+		return api.RestoreResult{}, fmt.Errorf("that is %q as it was last changed on this machine: no copy of it is kept here", path)
+	}
 	if !e.store.Has(pick.Blob) {
 		return api.RestoreResult{}, fmt.Errorf("the content of that version is no longer kept (blob %s)", pick.Blob[:8])
 	}
@@ -360,6 +366,7 @@ func (e *Engine) Restore(name string, uid int, path, blob string, at time.Time, 
 	// that is the user's newest work, and a restore must not be the thing
 	// that destroys it. Park it first, exactly as a remote update would.
 	before := statFile(dst)
+	var replaced *Entry
 	if before.exists {
 		cur := fs.db.Get(path)
 		if cur == nil || cur.Deleted || cur.Size != before.size || cur.MTime != before.mtime {
@@ -380,6 +387,7 @@ func (e *Engine) Restore(name string, uid int, path, blob string, at time.Time, 
 			}
 		} else if cur.Blob != "" && store.ValidSum(cur.Blob) {
 			before.keep = cur.Blob
+			replaced = cur.clone()
 		}
 	}
 	if err := e.writeBlobTo(fs, dst, pick.Blob, pick.Mode, pick.MTime, &before); err != nil {
@@ -405,7 +413,11 @@ func (e *Engine) Restore(name string, uid int, path, blob string, at time.Time, 
 	if err := fs.db.Put(ent); err != nil {
 		return api.RestoreResult{}, err
 	}
-	e.record(fs, ent)
+	// What the restore replaced may be kept nowhere else: this undoes it.
+	if replaced != nil && e.store.Has(replaced.Blob) {
+		e.record(fs, replaced)
+	}
+	e.recordNow(fs, ent)
 	e.broadcastIndex(fs, []*Entry{ent})
 	e.logger.Info("restored a version", "store", name, "path", path,
 		"blob", pick.Blob[:8], "at", time.Unix(0, pick.Time).UTC().Format(time.RFC3339))
@@ -648,6 +660,9 @@ func (e *Engine) Versions(name, path string) (api.Versions, error) {
 	}
 	for _, p := range paths {
 		for _, v := range fs.hist.Versions(p) {
+			if v.Loose {
+				continue // the file as it is now, with nothing to restore
+			}
 			fv := api.FileVersion{
 				Time:    time.Unix(0, v.Time).UTC(),
 				Blob:    v.Blob,
@@ -707,7 +722,7 @@ func refsFromHistory(path string, refs map[string]bool) error {
 		if json.Unmarshal(sc.Bytes(), &rec) != nil {
 			continue
 		}
-		if rec.Version.Blob != "" {
+		if rec.Version.Blob != "" && !rec.Version.Loose {
 			refs[rec.Version.Blob] = true
 		}
 	}

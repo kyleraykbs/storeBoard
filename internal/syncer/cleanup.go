@@ -71,6 +71,9 @@ func (h *History) Drop(pick versionPick, dry bool) (int, error) {
 			}
 			out = append(out, v)
 		}
+		if len(out) == 1 && out[0].Loose {
+			out = nil
+		}
 		if len(out) > 0 {
 			kept[path] = out
 		}
@@ -123,7 +126,7 @@ func refsFromHistoryPlanned(path string, refs map[string]bool, plan *cleanupPlan
 	for path, versions := range byPath {
 		mask := plan.pick.mask(path, versions)
 		for i, v := range versions {
-			if !mask[i] && v.Blob != "" {
+			if !mask[i] && v.Blob != "" && !v.Loose {
 				refs[v.Blob] = true
 			}
 		}

@@ -122,7 +122,7 @@ one, it changes here first, deliberately, with a decision log entry.
 
 ## Sync engine
 
-- Every version transition is recorded per store in a history log
+- Versions are recorded per store in a history log
   (`<dataDir>/history/<id>.ndjson`, append-only, checkpointed like the
   journals) referencing the blob that holds those bytes; retention thins it
   on the schedule above and `storeboard backup list|restore` reads it. A
@@ -342,13 +342,16 @@ Holders are declared on a group (`holders`) or a store (its own list wins).
   heard from; only a silent peer loses the link.
   Unknown frames are tolerated and noted. TLS with device certificates,
   built on the threat model, precedes anything sensitive.
-- Version history is opt-in per machine and thinned by a fixed schedule, by
+- Version history is opt-in per machine. A version is kept when a change from
+  another machine is about to replace or delete it: copied first, then
+  replaced. A machine's own changes keep nothing there; the machines they
+  reach keep what they replace. `backup.own` keeps those too, for a store no
+  other machine holds in full. It is thinned by a fixed schedule, by
   when each version was replaced: the last one replaced in each hour for a
   day, in each day for a week, in each week for a month, in each month for a
   year, in each year beyond — and nothing replaced longer ago than the keep
   window (`backup.keep`, default one year). The current version of a file is
-  never dropped. A version a peer replaces or deletes before the history
-  recorded it is recorded then, its bytes kept from the tree. A store that is streamed on a machine
+  never dropped. A store that is streamed on a machine
   keeps no history there. The retention policy and the content collector are
   the only things the daemon ever deletes on its own: the collector frees a
   blob only when no journal, no kept version, no orphan journal and no recent

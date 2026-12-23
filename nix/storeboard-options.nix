@@ -286,6 +286,17 @@ rec {
               than this is ever kept.
             '';
           };
+          own = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = ''
+              Also keep the versions this machine's own changes replace. By
+              default a file is copied before a change from another machine
+              replaces or deletes it, and changes made here are kept by the
+              machines they reach. Turn it on for stores no other machine
+              holds in full: nothing else keeps their history.
+            '';
+          };
           stores = lib.mkOption {
             type = lib.types.attrsOf lib.types.bool;
             default = { };
@@ -495,6 +506,7 @@ rec {
       backup =
         { enable = cfg.backup.enable; }
         // lib.optionalAttrs (cfg.backup.keep != null) { keep = cfg.backup.keep; }
+        // lib.optionalAttrs cfg.backup.own { own = true; }
         // lib.optionalAttrs (cfg.backup.stores != { }) { stores = cfg.backup.stores; };
     }
     // lib.optionalAttrs (cfg ? trash && cfg.trash != null && cfg.trash.keep != null) {

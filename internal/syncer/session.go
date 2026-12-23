@@ -657,7 +657,8 @@ func (e *Engine) rememberVerified(path string, info os.FileInfo, blob string) {
 }
 
 // wantsBlob reports whether the content store must keep a copy of a file: a
-// kept history version needs those bytes, and a streamed store has no
+// kept history version may need those bytes (one kept by nothing after all is
+// the collector's, which looks at every reference), and a streamed store has no
 // authoritative tree of its own. A plain replica does not — its canonical file
 // is the copy, and the blob is redundant.
 func (e *Engine) wantsBlob(fs *StoreState, path, sum string) bool {
@@ -1345,7 +1346,7 @@ func (e *Engine) applyEntry(fs *StoreState, ent *Entry) error {
 	if displaced != nil && e.store.Has(displaced.Blob) {
 		e.record(fs, displaced)
 	}
-	e.record(fs, ent)
+	e.recordNow(fs, ent)
 	// The tree holds these bytes; keeping the content-store copy as well
 	// would store every file twice on this machine.
 	e.releaseBlob(fs, ent)

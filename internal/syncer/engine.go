@@ -145,6 +145,8 @@ type StoreState struct {
 
 	db   *FileDB
 	hist *History
+	// keepOwn: versions this machine replaces itself are kept too (backup.own).
+	keepOwn bool
 	// trashKeep is how long the trash keeps a file (config trash.keep).
 	trashKeep time.Duration
 	conflicts int
@@ -768,6 +770,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Engine, error) {
 			state:     state,
 			db:        db,
 			hist:      hist,
+			keepOwn:   on && cfg.Backup.Own,
 			trashKeep: trashKeep,
 			perm:      noPerms(),
 			published: api.StoreSync{

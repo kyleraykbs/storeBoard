@@ -147,7 +147,7 @@ func (e *Engine) HistoryBreakdown(name string) (api.HistoryBreakdown, error) {
 	for path, versions := range byPath {
 		gone := (versionPick{}).mask(path, versions)
 		for i, v := range versions {
-			if !gone[i] && v.Blob != "" {
+			if !gone[i] && v.Blob != "" && !v.Loose {
 				stays[v.Blob] = true
 			}
 		}

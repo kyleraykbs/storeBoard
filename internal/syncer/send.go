@@ -99,7 +99,7 @@ func (e *Engine) Send(name string, uid int, src, dst string) (api.SendResult, er
 			}
 			moved.VV = MergeVV(seen, map[string]uint64{e.me: fs.db.Next()})
 			_ = fs.db.Put(moved)
-			e.record(fs, moved)
+			e.recordNow(fs, moved)
 		}
 	}
 	if err := e.copyIntoStore(fs, in, target, info); err != nil {

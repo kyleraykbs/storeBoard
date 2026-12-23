@@ -22,6 +22,9 @@ type Version struct {
 	MTime   int64  `json:"mtime,omitempty"`
 	Mode    uint32 `json:"mode,omitempty"`
 	Deleted bool   `json:"deleted,omitempty"`
+	// Loose: only a note of how the file is now; no copy of it is kept. The
+	// next version takes its place, unless a copy was made first.
+	Loose bool `json:"loose,omitempty"`
 }
 
 // History is a store's version log: an append-only NDJSON file under the
@@ -104,7 +107,9 @@ func OpenHistory(path string, keep time.Duration) (*History, error) {
 				corrupt++ // a torn final line after a crash, as with the journals
 				continue
 			}
-			h.byPath[rec.Path] = append(h.byPath[rec.Path], rec.Version)
+			if vs, ok := addVersion(h.byPath[rec.Path], rec.Version); ok {
+				h.byPath[rec.Path] = vs
+			}
 		}
 		f.Close()
 		if err := sc.Err(); err != nil {
@@ -141,15 +146,39 @@ func (h *History) Record(path string, v Version) {
 	if h.closed || (h.skip != nil && h.skip(path)) {
 		return
 	}
-	if last := h.byPath[path]; len(last) > 0 {
-		prev := last[len(last)-1]
-		if prev.Blob == v.Blob && prev.Deleted == v.Deleted {
-			return
-		}
+	if v.Loose && len(h.byPath[path]) == 0 {
+		return // nothing kept of it, so nothing to tell apart
 	}
-	h.byPath[path] = append(h.byPath[path], v)
+	vs, ok := addVersion(h.byPath[path], v)
+	if !ok {
+		return
+	}
+	h.byPath[path] = vs
 	h.totalIn++
 	h.appendLocked(path, v)
+}
+
+// addVersion is a file's versions with v after them, and whether that changed
+// anything. A loose last one makes room for v; the same content with a copy
+// kept makes it a version like any other.
+func addVersion(vs []Version, v Version) ([]Version, bool) {
+	if len(vs) == 0 {
+		return append(vs, v), true
+	}
+	last := len(vs) - 1
+	prev := vs[last]
+	same := prev.Blob == v.Blob && prev.Deleted == v.Deleted
+	switch {
+	case same && (v.Loose || !prev.Loose):
+		return vs, false
+	case same: // a copy was made of it: it is from when it was noted
+		vs[last].Loose = false
+		return vs, true
+	case prev.Loose:
+		vs[last] = v
+		return vs, true
+	}
+	return append(vs, v), true
 }
 
 // Versions returns the recorded versions of path, newest first.
@@ -188,6 +217,9 @@ func (h *History) Prune(now time.Time) []string {
 					keptBlobs[v.Blob] = true
 				}
 			}
+		}
+		if len(out) == 1 && out[0].Loose {
+			out = nil
 		}
 		if len(out) > 0 {
 			kept[path] = out
@@ -420,6 +452,19 @@ func (e *Engine) record(fs *StoreState, ent *Entry) {
 		return
 	}
 	fs.hist.Record(ent.Path, VersionOf(ent, time.Now()))
+}
+
+// recordNow notes a file as it is now, after a change made here or one that
+// arrived. A copy of it is kept only with backup.own: without, the copy is
+// made when a change from another machine is about to replace it, and a
+// change made here is backed up by the machines it reaches.
+func (e *Engine) recordNow(fs *StoreState, ent *Entry) {
+	if fs.hist == nil || ent == nil {
+		return
+	}
+	v := VersionOf(ent, time.Now())
+	v.Loose = !fs.keepOwn
+	fs.hist.Record(ent.Path, v)
 }
 
 // Paths lists the files the history knows, for the collector's reference set.
