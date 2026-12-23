@@ -537,9 +537,9 @@ func (e *Engine) CheckOwner(name string, uid int, grant, what string) error {
 // checkOwner is the authorization shared by the acting verbs: root, the
 // store's owner, or a person Sporeprint grants `grant` on this store.
 func (e *Engine) checkOwner(fs *StoreState, uid int, grant, what string) error {
-	fs.scanMu.Lock()
+	// Without scanMu: a scan holds that for as long as it runs, minutes for
+	// thousands of new files, and everything a person asks comes through here.
 	perm := e.resolvePerms(fs)
-	fs.scanMu.Unlock()
 	if uid == 0 || uid == perm.uid || e.granted(uid, grant, fs.name) {
 		return nil
 	}

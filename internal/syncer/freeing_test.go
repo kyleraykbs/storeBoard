@@ -134,3 +134,38 @@ func TestOneCleanupAtATime(t *testing.T) {
 		}
 	}
 }
+
+// A scan of thousands of new files takes minutes; what a person asks
+// meanwhile is answered at once.
+func TestAnswersDuringAScan(t *testing.T) {
+	n := mkBackupNode(t, config.SyncLocal, "")
+	recordAged(t, n, "notes/today.md", 100, false, time.Hour)
+	fs := n.store("docs")
+	fs.scanMu.Lock()
+	defer fs.scanMu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		if err := n.eng.CheckOwner("docs", os.Getuid(), "", "see"); err != nil {
+			done <- err
+			return
+		}
+		if _, err := n.eng.Versions("docs", "notes/today.md"); err != nil {
+			done <- err
+			return
+		}
+		if _, err := n.eng.HistoryBreakdown("docs"); err != nil {
+			done <- err
+			return
+		}
+		_, err := n.eng.RunCleanup(api.CleanupRequest{What: CleanupHistory, Stores: []string{"docs"}}, os.Getuid())
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("waits for the scan")
+	}
+}
