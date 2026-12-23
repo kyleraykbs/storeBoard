@@ -336,7 +336,7 @@ func (e *Engine) scan(fs *StoreState, tombstones bool) ([]*Entry, error) {
 		// A directory exists because it held a file; once that file is gone
 		// the directory goes too. A directory the user made is recorded as a
 		// Dir entry and stops the walk.
-		e.pruneEmptyParents(fs, ent.Path)
+		fs.noteEmptied(ent.Path)
 	}
 
 	// Directories are reconciled after deletions: a directory this pass just
@@ -435,6 +435,12 @@ func (e *Engine) reconcileDirs(fs *StoreState, dirs []string, files map[string]b
 		present[d] = true
 	}
 
+	for d := range fs.emptied {
+		if hasFiles[d] || (!present[d] && !underAny(d, unreadable)) {
+			delete(fs.emptied, d) // filled again, or gone
+		}
+	}
+
 	var changed []*Entry
 	for _, d := range dirs {
 		cur := fs.db.peek(d) // read-only; tombstoneEntry clones
@@ -460,6 +466,15 @@ func (e *Engine) reconcileDirs(fs *StoreState, dirs []string, files map[string]b
 		default:
 			if info, err := os.Stat(filepath.Join(fs.root, d)); err != nil || !info.IsDir() {
 				continue // pruned by this pass: the files left it
+			}
+			if at, ok := fs.emptied[d]; ok {
+				// Its files left it, so it goes too, but not at once: a
+				// program that just emptied it (a build, an unpacking) may
+				// be about to fill it again.
+				if time.Since(at) >= emptyGrace {
+					e.pruneEmptyParents(fs, filepath.Join(d, "x"))
+				}
+				continue
 			}
 			ent := &Entry{Path: d, Dir: true, Mode: 0o755}
 			vv := map[string]uint64{}
@@ -512,6 +527,24 @@ func (e *Engine) tombstoneEntry(fs *StoreState, ent *Entry) *Entry {
 		e.recordNow(fs, gone)
 	}
 	return tomb
+}
+
+// emptyGrace is how long a directory whose last file was deleted here stays.
+var emptyGrace = 10 * time.Minute
+
+// noteEmptied remembers the directories a file deleted here may have left
+// empty. Callers hold scanMu.
+func (fs *StoreState) noteEmptied(path string) {
+	if fs.emptied == nil {
+		fs.emptied = map[string]time.Time{}
+	}
+	now := time.Now()
+	for dir := filepath.Dir(path); dir != "." && dir != string(filepath.Separator); dir = filepath.Dir(dir) {
+		if fs.emptied[dir].Equal(now) {
+			break
+		}
+		fs.emptied[dir] = now
+	}
 }
 
 // pruneEmptyParents removes the directories a deleted file leaves behind,

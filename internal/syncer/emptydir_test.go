@@ -1,8 +1,13 @@
 package syncer
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"codeberg.org/kyleraykbs/storeboard/internal/config"
 )
 
 func liveDir(fs *StoreState, p string) bool {
@@ -89,5 +94,58 @@ func TestMovingTheLastFileOutKeepsTheFolder(t *testing.T) {
 	}
 	if _, ok := fs.tree.Get("dst/moved.txt"); !ok {
 		t.Fatal("the file did not arrive")
+	}
+}
+
+// A build empties a folder and fills it again a moment later: the folder must
+// still be there. One that stays empty goes, and one made empty stays.
+func TestAJustEmptiedFolderStaysAWhile(t *testing.T) {
+	n := mkBackupNode(t, config.SyncLocal, "")
+	fs := n.store("docs")
+	scan := func() {
+		t.Helper()
+		if _, err := n.eng.scan(fs, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	there := func(p string) bool {
+		fi, err := os.Stat(filepath.Join(fs.root, p))
+		return err == nil && fi.IsDir()
+	}
+	writeFile(t, filepath.Join(fs.root, "app/build/out/a.o"), "a", time.Now().Add(-time.Hour))
+	if err := os.MkdirAll(filepath.Join(fs.root, "made empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+	if err := os.Remove(filepath.Join(fs.root, "app/build/out/a.o")); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+	scan()
+	if !there("app/build/out") {
+		t.Fatal("removed under the program that just emptied it")
+	}
+	if ent := fs.db.Get("app/build/out"); ent != nil && !ent.Deleted {
+		t.Fatal("recorded as a folder someone made")
+	}
+	old := emptyGrace
+	emptyGrace = 0
+	defer func() { emptyGrace = old }()
+	scan()
+	scan()
+	if there("app") {
+		t.Fatal("still there though it stayed empty")
+	}
+	// Made again by hand, in a place files were once deleted from: it stays.
+	if err := os.MkdirAll(filepath.Join(fs.root, "app/build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+	scan()
+	if !there("app/build") {
+		t.Fatal("a folder made again by hand was removed")
+	}
+	if !there("made empty") {
+		t.Fatal("a folder made empty was removed")
 	}
 }

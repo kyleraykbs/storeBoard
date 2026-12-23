@@ -145,6 +145,9 @@ type StoreState struct {
 
 	db   *FileDB
 	hist *History
+	// emptied is when each directory still there lost its last files to a
+	// deletion here; guarded by scanMu.
+	emptied map[string]time.Time
 	// keepOwn: versions this machine replaces itself are kept too (backup.own).
 	keepOwn bool
 	// trashKeep is how long the trash keeps a file (config trash.keep).

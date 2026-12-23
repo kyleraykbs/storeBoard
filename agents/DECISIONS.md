@@ -697,3 +697,14 @@
 - **Bigger, fewer:** (from the user) the slots are 2, 4, 8, 16 times as long from 10 MB, 100 MB,
   1 GB, 10 GB. Every size still has copies from all through the window.
 - **Reversible:** the size steps are one function (`sparseness`).
+
+## 2026-12-22 — A folder emptied here stays ten minutes
+
+- **Was broken:** a folder went the moment a scan saw its last file deleted. Build tools empty a
+  folder and fill it again, and failed with "no such file or directory" (Gradle, in a synced
+  project).
+- **Decision:** on the machine the files were deleted on, the folder stays for ten minutes
+  (`emptyGrace`) and goes at the first scan after that, if it is still empty. It is not recorded
+  as a folder someone made. Other machines remove theirs when the deletion arrives, as before.
+- **Limit:** which folders are waiting is kept in memory only. After a restart in those ten
+  minutes, such a folder counts as one someone made, and stays.

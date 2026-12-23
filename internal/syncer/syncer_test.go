@@ -1321,8 +1321,12 @@ func TestBusyWantDoesNotBlockAnotherStoresIndex(t *testing.T) {
 }
 
 // A directory that existed only to hold files is removed when its last file
-// goes, all the way up through directories that held nothing else.
+// goes, all the way up through directories that held nothing else. Not at once:
+// see TestAJustEmptiedFolderStaysAWhile.
 func TestScanPrunesDirectoriesEmptiedByDeletion(t *testing.T) {
+	old := emptyGrace
+	emptyGrace = 0
+	defer func() { emptyGrace = old }()
 	n := mkNode(t, "a", "b", "127.0.0.1:1", "127.0.0.1:2")
 	n.prepareAll()
 	fs := n.store("docs")

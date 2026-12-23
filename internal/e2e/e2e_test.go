@@ -837,7 +837,8 @@ func TestEmptyDirectoryTheUserMadeSyncs(t *testing.T) {
 // TestDirectoriesAreRemovedWhenTheirFilesLeave is the other half: a directory
 // exists because it held files. When the last file is deleted the directory
 // goes too, all the way up through directories that held nothing but those
-// now-empty directories.
+// now-empty directories. On the machine it was deleted on they stay a while
+// first (a build may fill them again), so this looks at the other one.
 func TestDirectoriesAreRemovedWhenTheirFilesLeave(t *testing.T) {
 	a, b := startMesh(t, mesh{
 		storesA: map[string]storeDecl{"docs": {Group: "g"}},
@@ -859,7 +860,7 @@ func TestDirectoriesAreRemovedWhenTheirFilesLeave(t *testing.T) {
 		name string
 		dir  string
 		log  *peer
-	}{{"alpha", a.storeDir("docs"), a}, {"bravo", b.storeDir("docs"), b}} {
+	}{{"bravo", b.storeDir("docs"), b}} {
 		for _, dir := range []string{"top/middle/leaf", "top/middle", "top"} {
 			gone := filepath.Join(root.dir, dir)
 			deadline := time.Now().Add(wait)
