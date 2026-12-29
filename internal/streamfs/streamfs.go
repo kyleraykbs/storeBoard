@@ -18,6 +18,7 @@ import (
 	"hash/fnv"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"sort"
 	"strings"
@@ -1370,8 +1371,24 @@ func (f *FS) Wait() { <-f.done }
 func (f *FS) Unmount() error {
 	err := f.server.Unmount()
 	if err != nil && f.Alive() {
-		if derr := syscall.Unmount(f.mountpoint, syscall.MNT_DETACH); derr == nil {
+		if derr := Detach(f.mountpoint); derr == nil {
 			err = nil
+		}
+	}
+	return err
+}
+
+// Detach takes a mount away at once, also while something still holds it: what
+// is open stays usable until it is closed. Only root may ask the kernel for
+// that, so a normal user's daemon (and every test) goes through fusermount.
+func Detach(mountpoint string) error {
+	err := syscall.Unmount(mountpoint, syscall.MNT_DETACH)
+	if !errors.Is(err, syscall.EPERM) {
+		return err
+	}
+	for _, name := range []string{"fusermount3", "fusermount"} {
+		if bin, lerr := exec.LookPath(name); lerr == nil {
+			return exec.Command(bin, "-u", "-z", mountpoint).Run()
 		}
 	}
 	return err

@@ -589,7 +589,7 @@ func (e *Engine) mountStream(fs *StoreState) {
 		// Our own mount, left behind by a daemon that died without releasing
 		// it. Its server is gone, so no reader can use it: detach and mount
 		// fresh rather than serving a dead filesystem forever.
-		if err := syscall.Unmount(fs.root, syscall.MNT_DETACH); err != nil {
+		if err := streamfs.Detach(fs.root); err != nil {
 			e.logger.Error("detach a stale streamed mount", "store", fs.name, "path", fs.root, "error", err)
 			return
 		}
@@ -617,28 +617,28 @@ func (e *Engine) mountStream(fs *StoreState) {
 	e.logger.Info("streamed store mounted", "store", fs.name, "path", fs.root, "entries", fs.db.LiveCount())
 }
 
-// streamSpace is what a write through the mount can use: the queue's
-// filesystem, narrowed to what a capped queue has left. Writes land in the
-// queue first, so that is the space that runs out.
+// streamSpace is what the mount says of its size. Its files are on their
+// holder, so what it uses here is only the writes still queued, not whatever
+// else is on the disk below. Free is what a write can use: writes land in the
+// queue first, so that is the disk's free space, or what a capped queue has
+// left.
 func (e *Engine) streamSpace(fs *StoreState) (total, free uint64) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(e.dataDir, &st); err == nil {
-		total = st.Blocks * uint64(st.Bsize)
 		free = st.Bavail * uint64(st.Bsize)
 	}
+	fs.queueMu.Lock()
+	queued := max(fs.queuedBytes, 0)
+	fs.queueMu.Unlock()
 	switch e.offlinePolicy(fs) {
 	case config.StreamQueueReadOnly:
 		free = 0
 	case config.StreamQueueCapped:
 		if fs.offline != nil {
-			fs.queueMu.Lock()
-			left := max(fs.offline.MaxBytes-fs.queuedBytes, 0)
-			fs.queueMu.Unlock()
-			free = min(free, uint64(left))
-			total = min(total, uint64(fs.offline.MaxBytes))
+			free = min(free, uint64(max(fs.offline.MaxBytes-queued, 0)))
 		}
 	}
-	return total, free
+	return uint64(queued) + free, free
 }
 
 // unmountStream detaches a mounted store. Called once, at shutdown.

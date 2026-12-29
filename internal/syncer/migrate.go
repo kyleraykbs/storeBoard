@@ -671,7 +671,7 @@ func (e *Engine) wasStreamed(name string, db *FileDB, root string) bool {
 // scan: the scanner then sees them as the versions the journal already has.
 func (e *Engine) unstream(fs *StoreState) {
 	if mountFSType(fs.root) == "fuse.storeboard" {
-		if err := syscall.Unmount(fs.root, syscall.MNT_DETACH); err != nil {
+		if err := streamfs.Detach(fs.root); err != nil {
 			e.logger.Error("detach the old streamed mount", "store", fs.name, "path", fs.root, "error", err)
 		}
 	}
